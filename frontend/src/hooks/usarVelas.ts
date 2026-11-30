@@ -6,6 +6,9 @@ import type { InfoAdr, Moneda, Temporalidad, Vela } from '../api/tipos'
 interface EstadoVelas {
   velas: Vela[]
   adr: InfoAdr | null
+  /** "ticker-temporalidad" de las velas cargadas: al cambiar de vista quedan
+   * las anteriores hasta que llegan las nuevas, y esto dice de cuál son. */
+  vista: string
   cargando: boolean
   error: string | null
 }
@@ -18,6 +21,7 @@ export function usarVelas(
   const [estado, setEstado] = useState<EstadoVelas>({
     velas: [],
     adr: null,
+    vista: '',
     cargando: true,
     error: null,
   })
@@ -31,7 +35,13 @@ export function usarVelas(
     obtenerVelas(ticker, temporalidad, moneda)
       .then((respuesta) => {
         if (activo)
-          setEstado({ velas: respuesta.velas, adr: respuesta.adr, cargando: false, error: null })
+          setEstado({
+            velas: respuesta.velas,
+            adr: respuesta.adr,
+            vista: `${ticker}-${temporalidad}`,
+            cargando: false,
+            error: null,
+          })
       })
       .catch((err: unknown) => {
         if (activo) {

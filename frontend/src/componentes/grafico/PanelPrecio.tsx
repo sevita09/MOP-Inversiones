@@ -34,6 +34,7 @@ import {
 } from '../../contextos/EmasExtraContext'
 import { sincronizarEmasExtra, limpiarEmasExtra, type EmaCalculada } from './seriesEmasExtra'
 import { mediaMovil } from './mediaMovil'
+import { rangoInicial, SEGUNDOS_POR_MES } from './encuadre'
 import { calcularVPVR } from './vpvr'
 import { PrimitivaTenencia } from './primitivaTenencia'
 import { PrimitivaOperaciones } from './primitivaOperaciones'
@@ -146,8 +147,6 @@ export interface PanelPrecioHandle {
   precioIman: (ts: number, yPixel: number) => number | null
 }
 
-const DIAS_POR_MES = 30 * 86400
-
 const PanelPrecio = forwardRef<PanelPrecioHandle, Props>(function PanelPrecio(
   {
     ticker,
@@ -182,7 +181,7 @@ const PanelPrecio = forwardRef<PanelPrecioHandle, Props>(function PanelPrecio(
   const tenenciaPrim = useRef<PrimitivaTenencia | null>(null)
   const operacionesPrim = useRef<PrimitivaOperaciones | null>(null)
   const lineasNiveles = useRef<IPriceLine[]>([])
-  const { velas, cargando, error } = usarVelas(ticker, temporalidad, moneda)
+  const { velas, vista, cargando, error } = usarVelas(ticker, temporalidad, moneda)
   // La media y las bandas salen del mismo indicador: basta con que alguno esté activo
   const bandas = usarBandas(ticker, temporalidad, moneda, mostrarEma || mostrarBandas)
   const bollinger = usarBollinger(ticker, temporalidad, moneda, mostrarBollinger)
@@ -252,7 +251,7 @@ const PanelPrecio = forwardRef<PanelPrecioHandle, Props>(function PanelPrecio(
       if (actuales.length === 0) return
       const hasta = actuales[actuales.length - 1].ts
       chart.timeScale().setVisibleRange({
-        from: (hasta - meses * DIAS_POR_MES) as Time,
+        from: (hasta - meses * SEGUNDOS_POR_MES) as Time,
         to: hasta as Time,
       })
     },
@@ -577,18 +576,21 @@ const PanelPrecio = forwardRef<PanelPrecioHandle, Props>(function PanelPrecio(
     lineasNiveles.current = mostrarNiveles && niveles ? dibujarNiveles(s, niveles) : []
   }, [niveles, mostrarNiveles, tipo])
 
-  // Volcar las velas cuando cambian. El rango temporal solo se reencuadra al
-  // cambiar de ticker o temporalidad, no al togglear moneda ni refrescar.
-  const claveVista = `${ticker}-${temporalidad}`
-  const claveAnterior = useRef('')
+  // Volcar las velas cuando cambian. El rango temporal solo se reencuadra cuando
+  // llegan las velas de otro ticker o temporalidad, no al togglear moneda ni
+  // refrescar. Se mira la vista de las velas (no la de las props) porque al
+  // cambiar de vista siguen las anteriores hasta que llegan las nuevas.
+  const vistaEncuadrada = useRef('')
   useEffect(() => {
     if (serie.current) volcarDatos(serie.current, tipo, velas)
     serieVolumen.current?.setData(datosVolumen(velas))
-    if (velas.length > 0 && claveAnterior.current !== claveVista) {
-      grafico.current?.timeScale().fitContent()
-      claveAnterior.current = claveVista
+    if (velas.length > 0 && vista !== vistaEncuadrada.current) {
+      const rango = rangoInicial(velas, temporalidad)
+      if (rango) grafico.current?.timeScale().setVisibleLogicalRange(rango)
+      else grafico.current?.timeScale().fitContent()
+      vistaEncuadrada.current = vista
     }
-  }, [velas, claveVista, tipo])
+  }, [velas, vista, temporalidad, tipo])
 
   // El índice bajo el crosshair sale del ts compartido; sin crosshair, la última vela
   const indiceActivo = tsActivo != null ? indicePorTs.get(tsActivo) ?? null : null
