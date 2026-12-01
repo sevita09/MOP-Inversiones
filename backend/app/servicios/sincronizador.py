@@ -17,7 +17,7 @@ from app.repositorios.velas import (
 )
 from app.db import obtener_conexion
 from app.servicios.descarga import descargar_velas, en_paralelo
-from app.servicios.periodos import fin_de_periodo
+from app.servicios.periodos import fin_de_periodo, inicio_periodo
 from app.servicios.programador import INTERVALO_RUEDA, en_rueda
 
 # Un solo sync a la vez: SQLite no banca escrituras concurrentes y
@@ -93,7 +93,26 @@ def hay_que_bajar(
     """Si este papel en esta temporalidad está vencido (o forzado) y hay que pedírselo a Yahoo."""
     if forzar and temporalidad in TEMPORALIDADES_FORZABLES:
         return True
+    if temporalidad in ("S", "M") and falta_el_periodo_nuevo(conexion, ticker, temporalidad):
+        return True
     return esta_vencido(obtener_ultima_sync(conexion, ticker, temporalidad), temporalidad, ahora)
+
+
+def falta_el_periodo_nuevo(conexion: sqlite3.Connection, ticker: str, temporalidad: str) -> bool:
+    """Si ya hay diarias de una semana (o un mes) que todavía no tiene su vela S (o M).
+
+    S y M vencen a los 7 y 30 días: sin esto, la vela del período nuevo tardaba
+    hasta eso en aparecer, y `refrescar_velas_en_curso` solo completa la que ya
+    existe. Se le pide a Yahoo en vez de armarla con las diarias porque Yahoo la
+    da con la hora de apertura de su bolsa: armada acá, en el mes que cambia el
+    horario de verano de Nueva York quedaría una hora corrida, y al llegar la de
+    Yahoo habría dos velas para el mismo mes.
+    """
+    ultima = obtener_ultimo_ts(conexion, ticker, temporalidad)
+    ultima_diaria = obtener_ultimo_ts(conexion, ticker, "D")
+    if ultima is None or ultima_diaria is None:
+        return False
+    return inicio_periodo(ultima_diaria, temporalidad) > inicio_periodo(ultima, temporalidad)
 
 
 def guardar_descarga(
