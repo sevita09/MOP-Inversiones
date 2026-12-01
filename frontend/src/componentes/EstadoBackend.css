@@ -55,6 +55,19 @@
   cursor: default;
 }
 
+/* Mientras actualiza el botón no se puede tocar, pero el porcentaje se lee bien */
+.boton-actualizar.girando:disabled {
+  color: #c9d1d9;
+}
+
+/* Ancho fijo para "100%": el header no salta cuando el número cambia de cifras */
+.porcentaje-actualizar {
+  display: inline-block;
+  min-width: 4ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .icono-actualizar {
   display: inline-block;
   font-size: 13px;
