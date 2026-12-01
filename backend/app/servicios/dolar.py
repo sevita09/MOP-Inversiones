@@ -264,17 +264,30 @@ def velas_para_vista(
     En USD: si la acción tiene ADR, devuelve la serie del ADR (precio real en el
     exterior, sin pasar por el CCL); si no, convierte la serie local por CCL.
     Las S y M se arman desde las diarias convertidas (`convertir_periodos_a_usd`).
+
+    Sin las velas en cero: son huecos que el reparador no pudo estimar (no
+    tenían vecinas reales). Por acá pasan el gráfico, los indicadores, los bots,
+    el backtest y los retornos, y una EMA que promedia ceros se va al piso. Las
+    interpoladas sí quedan, con `es_faltante` para que se distingan.
     """
     serie = serie_de_vista(ticker, moneda)
     if serie != ticker:
-        return obtener_velas(conexion, serie, temporalidad, desde, hasta)
-    velas = obtener_velas(conexion, ticker, temporalidad, desde, hasta)
+        return sin_ceros(obtener_velas(conexion, serie, temporalidad, desde, hasta))
+    velas = sin_ceros(obtener_velas(conexion, ticker, temporalidad, desde, hasta))
     if moneda == "USD":
         if temporalidad in ("S", "M"):
             velas = convertir_periodos_a_usd(conexion, ticker, temporalidad, velas)
         else:
             velas = convertir_velas_a_usd(conexion, ticker, velas)
     return velas
+
+
+def sin_ceros(velas: list[dict]) -> list[dict]:
+    """Las velas con los cuatro precios positivos."""
+    return [
+        vela for vela in velas
+        if min(vela["apertura"], vela["maximo"], vela["minimo"], vela["cierre"]) > 0
+    ]
 
 
 def _dividir(vela: dict, tasa: float) -> dict:
