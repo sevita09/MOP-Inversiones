@@ -326,10 +326,11 @@ def test_un_paso_que_avisa_de_menos_queda_contado_entero(conexion):
 
 
 def test_los_pasos_reales_cuentan_sus_papeles(conexion):
+    """Suman por papel solo los que tardan por papel (bajar y reparar): el resto,
+    retornos incluidos, es un paso. Así el porcentaje sigue al tiempo real."""
     from app.servicios.reparador import tickers_a_reparar
-    from app.servicios.retornos import tickers_a_recalcular
 
     unidades = {p.etapa: p.unidades for p in sincronizador.pasos_posteriores(conexion)}
     assert unidades["Reparación de huecos"] == len(tickers_a_reparar())
-    assert unidades["Retornos"] == len(tickers_a_recalcular(conexion))
+    assert unidades["Retornos"] == 1
     assert unidades["Dólar CCL"] == 1
