@@ -7,6 +7,12 @@ generó. Una sola posición a la vez (la metodología es 1 papel por bot).
 El Buy & Hold de comparación es el MISMO simulador con las mismas entradas pero
 sin salidas y con el 100% del capital: aísla cuánto aporta la salida de la
 estrategia ("la entrada define si ganás; la salida, cuánto").
+
+Las barras interpoladas (`es_faltante`: el reparador estimó una rueda que no
+llegó) no son precios que existieron: en ellas no se ejecuta nada, no saltan
+stops ni take profits, y sus señales no cuentan, porque la estimación usa las
+barras siguientes (sería mirar el futuro). La orden pendiente espera a la
+próxima barra real.
 """
 from __future__ import annotations
 
@@ -67,6 +73,13 @@ def simular(
     barras_en_posicion = 0
 
     for barra in barras:
+        if barra.get("es_faltante"):
+            # Precio inventado: solo se valúa la posición, con el cierre estimado
+            curva.append({"ts": barra["ts"], "capital": round(efectivo + unidades * barra["cierre"], 2)})
+            if unidades > 0:
+                barras_en_posicion += 1
+            continue
+
         # 1) Ejecutar en ESTA apertura lo que señaló la barra anterior
         if pendiente == "entrar" and unidades == 0:
             precio = barra["apertura"]

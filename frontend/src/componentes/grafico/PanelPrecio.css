@@ -32,6 +32,15 @@
   font-weight: 500;
 }
 
+/* La vela bajo el cursor es interpolada (precio estimado, no real) */
+.leyenda-estimada {
+  padding: 0 5px;
+  border: 1px solid #30363d;
+  border-radius: 4px;
+  font-size: 11px;
+  color: #d29922;
+}
+
 /* Los campos de indicadores capturan el doble click (la leyenda es pointer-events:none) */
 .leyenda-configurable {
   pointer-events: auto;

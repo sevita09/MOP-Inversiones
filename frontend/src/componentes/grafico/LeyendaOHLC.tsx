@@ -85,6 +85,11 @@ function LeyendaOHLC({ vela, velaPrevia, z, ema, bandas, bollinger, emasExtra , 
       <span className="leyenda-campo">H <b>{formatearPrecio(vela.maximo)}</b></span>
       <span className="leyenda-campo">L <b>{formatearPrecio(vela.minimo)}</b></span>
       <span className="leyenda-campo">C <b>{formatearPrecio(vela.cierre)}</b></span>
+      {vela.es_faltante ? (
+        <span className="leyenda-estimada" title="Esta rueda no llegó: el precio está interpolado con las vecinas">
+          estimada
+        </span>
+      ) : null}
       <span className={`leyenda-cambio ${claseColor}`}>
         {signo}{formatearPrecio(cambio)} ({signo}{cambioPct.toFixed(2)}%)
       </span>

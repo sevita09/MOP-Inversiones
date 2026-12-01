@@ -59,6 +59,7 @@ import {
   OPCIONES_VELAS,
   VOLUMEN_ROJO,
   VOLUMEN_VERDE,
+  datoVela,
 } from './configGrafico'
 import {
   crearSerieEma,
@@ -74,13 +75,7 @@ import LeyendaOHLC from './LeyendaOHLC'
 import './PanelPrecio.css'
 
 function datosVelas(velas: Vela[]): CandlestickData[] {
-  return velas.map((vela) => ({
-    time: vela.ts as UTCTimestamp,
-    open: vela.apertura,
-    high: vela.maximo,
-    low: vela.minimo,
-    close: vela.cierre,
-  }))
+  return velas.map(datoVela)
 }
 
 function datosLinea(velas: Vela[]): LineData[] {
