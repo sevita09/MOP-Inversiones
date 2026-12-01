@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from app.repositorios.tasas_dolar import (
     CCL,
     OFICIAL,
@@ -13,6 +15,7 @@ from app.servicios.dolar import (
     resamplear,
     se_convierte_a_usd,
     sincronizar_ccl,
+    velas_para_vista,
 )
 
 UN_DIA = 86400
@@ -302,3 +305,110 @@ def test_descarta_velas_anteriores_a_la_primera_tasa(conexion):
 def test_convierte_sin_tasas_devuelve_vacio(conexion):
     velas = [vela_precio("GGAL", UN_DIA, 8000.0)]
     assert convertir_velas_a_usd(conexion, "GGAL", velas) == []
+
+
+# --- velas S y M en USD: desde las diarias convertidas ---
+
+BYMA = 3 * 3600  # las ruedas de BYMA quedan a las 03:00 UTC
+
+
+def _ts_dia(fecha: str) -> int:
+    return int(datetime.strptime(fecha, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()) + BYMA
+
+
+def _vela(ticker, temporalidad, fecha, apertura, maximo, minimo, cierre, volumen=100.0, faltante=0):
+    return {
+        "ticker": ticker,
+        "temporalidad": temporalidad,
+        "ts": _ts_dia(fecha),
+        "apertura": apertura,
+        "maximo": maximo,
+        "minimo": minimo,
+        "cierre": cierre,
+        "volumen": volumen,
+        "es_faltante": faltante,
+    }
+
+
+def _ccl(conexion, tasas: dict):
+    guardar_tasas(conexion, [{"fecha": f, "tipo": CCL, "valor": v} for f, v in tasas.items()])
+
+
+def test_el_cierre_mensual_en_usd_es_el_de_la_ultima_diaria(conexion):
+    """El caso de la auditoría: con el dólar saltando en el mes, el cierre
+    mensual se dividía por el CCL del día 1 y no por el del cierre."""
+    _ccl(conexion, {"2026-08-03": 1000.0, "2026-08-31": 2000.0})
+    guardar_velas(
+        conexion,
+        [
+            _vela("ALUA", "M", "2026-08-01", 100, 320, 90, 300),
+            _vela("ALUA", "D", "2026-08-03", 100, 110, 90, 100),
+            _vela("ALUA", "D", "2026-08-31", 290, 320, 280, 300),
+        ],
+    )
+
+    vela = velas_para_vista(conexion, "ALUA", "M", "USD")[0]
+    assert vela["cierre"] == 0.15  # 300 / 2000, no 300 / 1000
+    assert vela["apertura"] == 0.1  # 100 / 1000
+    assert vela["maximo"] == 0.16  # 320 / 2000: el máximo en dólares fue el 31
+    assert vela["minimo"] == 0.09  # 90 / 1000
+    assert vela["ts"] == _ts_dia("2026-08-01")  # el ts y el volumen son los de la vela guardada
+    assert vela["volumen"] == 100.0
+
+
+def test_la_semana_en_usd_toma_solo_sus_diarias(conexion):
+    _ccl(conexion, {"2026-11-16": 1000.0, "2026-11-23": 1250.0})
+    guardar_velas(
+        conexion,
+        [
+            _vela("ALUA", "S", "2026-11-16", 800, 850, 790, 845),
+            _vela("ALUA", "S", "2026-11-23", 845, 860, 840, 852),
+            _vela("ALUA", "D", "2026-11-16", 800, 810, 790, 805),
+            _vela("ALUA", "D", "2026-11-20", 840, 850, 835, 845),
+            _vela("ALUA", "D", "2026-11-23", 845, 860, 840, 850),
+            _vela("ALUA", "D", "2026-11-30", 900, 900, 900, 900),  # semana sin vela S todavía
+        ],
+    )
+
+    semanas = velas_para_vista(conexion, "ALUA", "S", "USD")
+    assert [s["cierre"] for s in semanas] == [0.845, 0.68]  # 845 / 1000 y 850 / 1250
+
+
+def test_las_diarias_faltantes_no_entran_en_el_periodo(conexion):
+    _ccl(conexion, {"2026-08-03": 1000.0})
+    guardar_velas(
+        conexion,
+        [
+            _vela("ALUA", "M", "2026-08-01", 100, 100, 100, 100),
+            _vela("ALUA", "D", "2026-08-03", 100, 100, 100, 100),
+            _vela("ALUA", "D", "2026-08-04", 0, 0, 0, 0, faltante=1),
+        ],
+    )
+    assert velas_para_vista(conexion, "ALUA", "M", "USD")[0]["minimo"] == 0.1
+
+
+def test_un_periodo_sin_diarias_usa_la_tasa_de_su_cierre(conexion):
+    _ccl(conexion, {"2016-06-01": 10.0, "2016-06-30": 20.0})
+    guardar_velas(conexion, [_vela("ALUA", "M", "2016-06-01", 100, 100, 100, 100)])
+    assert velas_para_vista(conexion, "ALUA", "M", "USD")[0]["cierre"] == 5.0
+
+
+def test_en_usd_desde_una_fecha_completa_el_periodo_entero(conexion):
+    """El recálculo incremental de retornos pide desde la vela anterior: la
+    diaria de fin de mes tiene que entrar aunque `desde` sea el inicio."""
+    _ccl(conexion, {"2026-09-01": 1000.0, "2026-09-30": 1500.0})
+    guardar_velas(
+        conexion,
+        [
+            _vela("ALUA", "M", "2026-09-01", 100, 150, 100, 150),
+            _vela("ALUA", "D", "2026-09-01", 100, 100, 100, 100),
+            _vela("ALUA", "D", "2026-09-30", 150, 150, 150, 150),
+        ],
+    )
+    vela = velas_para_vista(conexion, "ALUA", "M", "USD", desde=_ts_dia("2026-09-01"))[0]
+    assert vela["cierre"] == 0.1
+
+
+def test_en_pesos_las_velas_s_y_m_no_cambian(conexion):
+    guardar_velas(conexion, [_vela("ALUA", "M", "2026-08-01", 100, 320, 90, 300)])
+    assert velas_para_vista(conexion, "ALUA", "M", "ARS")[0]["cierre"] == 300

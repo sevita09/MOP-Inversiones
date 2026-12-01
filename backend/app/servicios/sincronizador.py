@@ -15,6 +15,7 @@ from app.repositorios.velas import (
 )
 from app.db import obtener_conexion
 from app.servicios.descarga import descargar_velas
+from app.servicios.periodos import fin_de_periodo
 from app.servicios.programador import INTERVALO_RUEDA, en_rueda
 
 # Un solo sync a la vez: SQLite no banca escrituras concurrentes y
@@ -85,18 +86,6 @@ def sincronizar_ticker(
     return guardadas
 
 
-def _fin_de_periodo(ts: int, temporalidad: str) -> int:
-    """Primer instante del período siguiente al de la vela que arranca en ts."""
-    if temporalidad == "S":
-        return ts + 7 * 86400
-    inicio = datetime.fromtimestamp(ts, tz=timezone.utc)
-    if inicio.month == 12:
-        fin = inicio.replace(year=inicio.year + 1, month=1, day=1)
-    else:
-        fin = inicio.replace(month=inicio.month + 1, day=1)
-    return int(fin.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
-
-
 def refrescar_velas_en_curso(conexion: sqlite3.Connection, ticker: str) -> int:
     """Completa las velas S y M en curso con las diarias cuando D está más al día.
 
@@ -122,7 +111,7 @@ def refrescar_velas_en_curso(conexion: sqlite3.Connection, ticker: str) -> int:
             ticker,
             "D",
             desde=vela["ts"],
-            hasta=_fin_de_periodo(vela["ts"], temporalidad) - 1,
+            hasta=fin_de_periodo(vela["ts"], temporalidad) - 1,
         )
         if not diarias:
             continue

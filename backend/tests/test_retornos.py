@@ -237,6 +237,36 @@ def test_en_usd_el_retorno_descuenta_el_dolar(conexion):
     assert round(repo.obtener(conexion, "COME", "D", "USD")[0]["retorno"], 6) == 0.0
 
 
+def test_el_retorno_mensual_en_usd_usa_el_ccl_del_cierre_de_cada_mes(conexion):
+    """Sin ADR, el mes en dólares es el cambio entre los cierres diarios en
+    dólares de fin de mes, no el cierre en pesos dividido por el CCL del día 1."""
+    guardar_velas(
+        conexion,
+        [
+            {"ticker": "ALUA", "temporalidad": "M", "ts": _ts(fecha), "apertura": precio,
+             "maximo": precio, "minimo": precio, "cierre": precio, "volumen": 100, "es_faltante": 0}
+            for fecha, precio in (("2026-08-01", 100), ("2026-09-01", 150))
+        ],
+    )
+    _velas(conexion, "ALUA", "2026-08-31", [100, 100])  # 31/8 y 1/9
+    _velas(conexion, "ALUA", "2026-09-30", [150])
+    guardar_tasas(
+        conexion,
+        [
+            {"fecha": fecha, "tipo": "CCL", "valor": valor}
+            for fecha, valor in (
+                ("2026-08-01", 1000), ("2026-08-31", 1000), ("2026-09-01", 1000), ("2026-09-30", 1500)
+            )
+        ],
+    )
+
+    recalcular_serie(conexion, "ALUA", "M", "USD")
+    retorno = repo.obtener(conexion, "ALUA", "M", "USD")[0]["retorno"]
+    # En septiembre el precio subió 50% y el dólar también: en dólares no ganó
+    # nada. Dividiendo el cierre por el CCL del 1/9 daba +40,5% (ln 1,5)
+    assert round(retorno, 6) == 0.0
+
+
 def test_recalcular_todo_recorre_el_universo(conexion):
     _velas(conexion, "GGAL", "2026-01-05", [100, 110])
     _velas(conexion, "PAMP", "2026-01-05", [50, 55])
