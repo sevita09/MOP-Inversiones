@@ -249,6 +249,17 @@ def precio_para_vista(
     return precio_ars * ratio / tasa
 
 
+def serie_de_vista(ticker: str, moneda: str) -> str:
+    """De qué serie guardada salen las velas de la vista: la del ADR en USD
+    cuando la acción tiene certificado (con sus propios ts, los de NYSE), si no
+    la del ticker. Quien busque velas vecinas tiene que mirar esta serie."""
+    from app.config import ADR, SUFIJO_ADR
+
+    if moneda == "USD" and ticker in ADR:
+        return f"{ticker}{SUFIJO_ADR}"
+    return ticker
+
+
 def velas_para_vista(
     conexion: sqlite3.Connection,
     ticker: str,
@@ -262,10 +273,9 @@ def velas_para_vista(
     En USD: si la acción tiene ADR, devuelve la serie del ADR (precio real en el
     exterior, sin pasar por el CCL); si no, convierte la serie local por CCL.
     """
-    from app.config import ADR, SUFIJO_ADR
-
-    if moneda == "USD" and ticker in ADR:
-        return obtener_velas(conexion, f"{ticker}{SUFIJO_ADR}", temporalidad, desde, hasta)
+    serie = serie_de_vista(ticker, moneda)
+    if serie != ticker:
+        return obtener_velas(conexion, serie, temporalidad, desde, hasta)
     velas = obtener_velas(conexion, ticker, temporalidad, desde, hasta)
     if moneda == "USD":
         velas = convertir_velas_a_usd(conexion, ticker, velas)

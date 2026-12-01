@@ -26,6 +26,42 @@ def guardar(conexion: sqlite3.Connection, retornos: Iterable[dict]) -> int:
     return len(filas)
 
 
+def reemplazar(
+    conexion: sqlite3.Connection,
+    ticker: str,
+    temporalidad: str,
+    moneda: str,
+    retornos: Iterable[dict],
+    desde: Optional[int] = None,
+    confirmar: bool = True,
+) -> int:
+    """Reescribe el tramo de una serie desde `desde` (inclusive; None = toda).
+
+    Borra lo que había en el tramo y guarda lo nuevo en la misma transacción:
+    así un retorno que cambió (el de la vela en curso) se pisa, y uno que ya no
+    corresponde (su vela pasó a faltante) desaparece. Con `confirmar=False` el
+    commit queda para quien llama, que agrupa varias series en uno solo.
+    """
+    # Las filas se arman antes de borrar: un dato mal formado no deja el tramo vacío
+    filas = [
+        (r["ticker"], r["temporalidad"], r["moneda"], r["ts"], r["retorno"]) for r in retornos
+    ]
+    consulta = "DELETE FROM retornos WHERE ticker = ? AND temporalidad = ? AND moneda = ?"
+    parametros: list = [ticker, temporalidad, moneda]
+    if desde is not None:
+        consulta += " AND ts >= ?"
+        parametros.append(desde)
+    conexion.execute(consulta, parametros)
+    conexion.executemany(
+        """INSERT OR REPLACE INTO retornos (ticker, temporalidad, moneda, ts, retorno)
+           VALUES (?, ?, ?, ?, ?)""",
+        filas,
+    )
+    if confirmar:
+        conexion.commit()
+    return len(filas)
+
+
 def obtener(
     conexion: sqlite3.Connection,
     ticker: str,
