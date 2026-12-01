@@ -12,11 +12,11 @@ from app.config import (
     PANEL_LIDER,
     TEMPORALIDADES,
     TICKERS_DOLAR,
-    adr_de,
     todos_los_tickers,
 )
 from app.db import conexion_api
 from app.repositorios.tickers_extra import listar as listar_tickers_extra
+from app.servicios.adr import info_adr
 from app.servicios.dolar import velas_para_vista
 from app.servicios.precios import calcular_precios
 
@@ -47,9 +47,9 @@ def tickers(conexion: sqlite3.Connection = Depends(conexion_api)):
 
 
 @router.get("/adr")
-def adr(ticker: str):
-    """Info del ADR de una acción (estático): {simbolo, ratio} o null."""
-    return {"adr": adr_de(ticker.upper())}
+def adr(ticker: str, conexion: sqlite3.Connection = Depends(conexion_api)):
+    """Info del ADR de una acción: {simbolo, ratio} (al día con los splits) o null."""
+    return {"adr": info_adr(conexion, ticker.upper())}
 
 
 @router.get("/precios")
@@ -84,5 +84,5 @@ def velas(
         "temporalidad": temporalidad,
         "moneda": moneda,
         "velas": velas,
-        "adr": adr_de(ticker),  # {simbolo, ratio} si la acción tiene ADR, si no None
+        "adr": info_adr(conexion, ticker),  # {simbolo, ratio} si tiene ADR, si no None
     }
