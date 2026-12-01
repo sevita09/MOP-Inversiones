@@ -58,8 +58,13 @@ def ultima_version_publicada(cliente: Optional[httpx.Client] = None) -> Optional
     return ".".join(str(numero) for numero in max(versiones))
 
 
-def estado_actualizacion(cliente: Optional[httpx.Client] = None) -> dict:
-    """Versión actual, última publicada y si conviene actualizar (cacheado)."""
+def estado_actualizacion(cliente: Optional[httpx.Client] = None, forzar: bool = False) -> dict:
+    """Versión actual, última publicada y si conviene actualizar (cacheado).
+
+    `forzar` (botón Actualizar) saltea el caché: un release recién publicado se
+    ve en el momento. Si la consulta falla, queda lo último que se supo: un
+    corte de red no hace desaparecer el aviso de una versión nueva.
+    """
     from app.canal import CANAL
 
     if CANAL == "dev":
@@ -72,10 +77,13 @@ def estado_actualizacion(cliente: Optional[httpx.Client] = None) -> dict:
         }
     ahora = time.time()
     with _lock:
-        if _cache["resultado"] is not None and ahora < _cache["expira"]:
-            return _cache["resultado"]
+        cacheado = _cache["resultado"]
+        if not forzar and cacheado is not None and ahora < _cache["expira"]:
+            return cacheado
 
     ultima = ultima_version_publicada(cliente)
+    if ultima is None and cacheado is not None:
+        return cacheado
     hay_nueva = ultima is not None and parsear_version(ultima) > parsear_version(VERSION)
     resultado = {
         "actual": VERSION,
