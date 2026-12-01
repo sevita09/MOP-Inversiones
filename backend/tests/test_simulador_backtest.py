@@ -127,3 +127,49 @@ def test_backtest_sin_datos_no_rompe(conexion):
     resultado = correr_backtest(conexion, _bot(reglas))
     assert resultado["estrategia"]["trades"] == []
     assert resultado["desde"] is None
+
+
+# --- barras interpoladas: el backtest no opera sobre precios inventados (T2) ---
+
+
+def _barras_con_faltantes(precios, faltantes=()):
+    """(apertura, cierre) por barra; las de `faltantes` son interpoladas."""
+    return [
+        {
+            "ts": (i + 1) * 86400, "apertura": ap, "maximo": max(ap, ci) + 1,
+            "minimo": min(ap, ci) - 1, "cierre": ci, "volumen": 1000,
+            "es_faltante": 1 if i in faltantes else 0,
+        }
+        for i, (ap, ci) in enumerate(precios)
+    ]
+
+
+def test_la_entrada_espera_a_la_proxima_barra_real():
+    datos = _barras_con_faltantes([(10, 10), (11, 11), (12, 12), (13, 13)], faltantes={1})
+    resultado = simular(datos, ts_entrada={datos[0]["ts"]}, ts_salida=set(), capital_inicial=1000, fraccion=1.0)
+    trade = resultado["trades"][0]
+    assert trade["entrada_ts"] == datos[2]["ts"]  # la 1 era interpolada
+    assert trade["entrada_precio"] == 12
+
+
+def test_el_minimo_de_una_barra_interpolada_no_dispara_el_stop():
+    datos = _barras_con_faltantes([(100, 100), (100, 100), (100, 100), (100, 100)], faltantes={2})
+    datos[2]["minimo"] = 50.0  # estimado: no es un precio que existió
+    resultado = simular(
+        datos, ts_entrada={datos[0]["ts"]}, ts_salida=set(), capital_inicial=1000, fraccion=1.0,
+        riesgo={"stop_loss_pct": 10},
+    )
+    assert resultado["trades"][0]["motivo"] == "fin"
+
+
+def test_la_senal_de_una_barra_interpolada_no_cuenta():
+    """La interpolación usa las barras siguientes: tomar su señal sería mirar el futuro."""
+    datos = _barras_con_faltantes([(10, 10), (11, 11), (12, 12)], faltantes={0})
+    resultado = simular(datos, ts_entrada={datos[0]["ts"]}, ts_salida=set(), capital_inicial=1000, fraccion=1.0)
+    assert resultado["trades"] == []
+
+
+def test_la_curva_sigue_valuando_en_las_interpoladas():
+    datos = _barras_con_faltantes([(10, 10), (10, 10), (20, 20), (20, 20)], faltantes={2})
+    resultado = simular(datos, ts_entrada={datos[0]["ts"]}, ts_salida=set(), capital_inicial=1000, fraccion=1.0)
+    assert [punto["ts"] for punto in resultado["curva"]] == [b["ts"] for b in datos]
