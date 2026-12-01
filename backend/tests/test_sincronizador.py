@@ -176,6 +176,63 @@ def test_las_descargas_van_en_paralelo_y_se_guardan_en_orden(conexion):
     assert resumen["velas_guardadas"] == len(papeles)
 
 
+
+# --- Vela de la semana o el mes nuevo ---
+
+HORA = 3600
+# Como las guarda Yahoo: a la medianoche de su bolsa (BYMA, UTC-3)
+LUNES_BYMA = LUNES + 3 * HORA
+
+
+def guardar_vela(conexion, temporalidad, ts):
+    guardar_velas(conexion, [dict(vela_diaria(ts), temporalidad=temporalidad)])
+
+
+def test_la_semana_nueva_se_pide_apenas_hay_diarias(conexion):
+    guardar_vela(conexion, "S", LUNES_BYMA)
+    guardar_vela(conexion, "D", LUNES_BYMA + 8 * UN_DIA)  # martes de la semana siguiente
+    registrar_sync(conexion, "GGAL", "S", hace(hours=1))  # vigente: vence a los 7 días
+    with patch.object(sincronizador, "descargar_velas", return_value=[]) as descarga:
+        sincronizar_ticker(conexion, "GGAL", "S", AHORA)
+    descarga.assert_called_once()
+    assert descarga.call_args.kwargs["desde"] == LUNES_BYMA
+
+
+def test_el_mes_nuevo_se_pide_apenas_hay_diarias(conexion):
+    junio = int(datetime(2026, 6, 1, 3, tzinfo=timezone.utc).timestamp())
+    guardar_vela(conexion, "M", junio)
+    guardar_vela(conexion, "D", int(datetime(2026, 7, 1, 3, tzinfo=timezone.utc).timestamp()))
+    registrar_sync(conexion, "GGAL", "M", hace(days=2))
+    with patch.object(sincronizador, "descargar_velas", return_value=[]) as descarga:
+        sincronizar_ticker(conexion, "GGAL", "M", AHORA)
+    descarga.assert_called_once()
+
+
+def test_con_diarias_del_mismo_periodo_se_respeta_la_vigencia(conexion):
+    guardar_vela(conexion, "S", LUNES_BYMA)
+    guardar_vela(conexion, "D", LUNES_BYMA + 4 * UN_DIA)  # viernes de la misma semana
+    registrar_sync(conexion, "GGAL", "S", hace(hours=1))
+    with patch.object(sincronizador, "descargar_velas") as descarga:
+        assert sincronizar_ticker(conexion, "GGAL", "S", AHORA) == 0
+    descarga.assert_not_called()
+
+
+def test_el_cambio_de_horario_de_nueva_york_no_confunde_el_mes(conexion):
+    """Noviembre de 2026 arranca en horario de verano (04:00 UTC) y sus diarias
+    ya son de invierno (05:00 UTC): siguen siendo del mismo mes."""
+    noviembre = int(datetime(2026, 11, 1, 4, tzinfo=timezone.utc).timestamp())
+    guardar_vela(conexion, "M", noviembre)
+    guardar_vela(conexion, "D", int(datetime(2026, 11, 30, 5, tzinfo=timezone.utc).timestamp()))
+    assert not sincronizador.falta_el_periodo_nuevo(conexion, "GGAL", "M")
+    guardar_vela(conexion, "D", int(datetime(2026, 12, 1, 5, tzinfo=timezone.utc).timestamp()))
+    assert sincronizador.falta_el_periodo_nuevo(conexion, "GGAL", "M")
+
+
+def test_sin_diarias_no_se_adelanta_nada(conexion):
+    guardar_vela(conexion, "S", LUNES_BYMA)
+    assert not sincronizador.falta_el_periodo_nuevo(conexion, "GGAL", "S")
+
+
 # --- Botón Actualizar: sync forzado ---
 
 
