@@ -12,6 +12,7 @@ from app.servicios.retornos import (
     calcular,
     recalcular_serie,
     recalcular_todo,
+    tickers_a_recalcular,
 )
 
 UN_DIA = 86400
@@ -329,3 +330,10 @@ def test_alineados_cruza_por_dia_no_por_hora(conexion):
 
 def test_alineados_sin_tickers_no_consulta(conexion):
     assert repo.alineados(conexion, [], "D", "ARS") == {}
+
+
+def test_el_recalculo_avisa_cada_papel_terminado(conexion):
+    """El sync cuenta los retornos papel por papel (el botón Actualizar avanza)."""
+    avisos = []
+    recalcular_todo(conexion, al_terminar_ticker=lambda: avisos.append(1))
+    assert len(avisos) == len(tickers_a_recalcular(conexion))

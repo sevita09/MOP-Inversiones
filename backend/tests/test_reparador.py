@@ -297,3 +297,12 @@ def test_el_sync_en_background_engancha_la_reparacion(conexion):
     assert "reparacion" in resumen
     assert "ccl" in resumen
     assert "dolar_oficial" in resumen
+
+
+def test_la_reparacion_avisa_cada_papel_terminado(conexion):
+    """El sync cuenta la reparación papel por papel (el botón Actualizar avanza)."""
+    avisos = []
+    with patch.object(reparador, "todos_los_tickers", return_value=["GGAL", "YPFD", "AAPL"]), \
+         patch.object(reparador, "descargar_velas", return_value=[]):
+        reparador.reparar_todo(conexion, al_terminar_ticker=lambda: avisos.append(1))
+    assert len(avisos) == 3
