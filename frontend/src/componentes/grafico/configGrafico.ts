@@ -1,11 +1,14 @@
 import { ColorType } from 'lightweight-charts'
 import type {
   AreaSeriesPartialOptions,
+  CandlestickData,
   CandlestickSeriesPartialOptions,
   DeepPartial,
   ChartOptions,
   LineSeriesPartialOptions,
+  UTCTimestamp,
 } from 'lightweight-charts'
+import type { Vela } from '../../api/tipos'
 
 // Paleta del tema oscuro (consistente con index.css)
 export const COLORES = {
@@ -34,6 +37,24 @@ export const OPCIONES_GRAFICO: DeepPartial<ChartOptions> = {
   rightPriceScale: { borderColor: COLORES.borde, minimumWidth: 70 },
   timeScale: { borderColor: COLORES.borde, timeVisible: true },
   crosshair: { mode: 0 },
+}
+
+// Velas interpoladas: el reparador estimó una rueda que no llegó. Se dibujan con
+// el mismo color pero tenues, para que no se confundan con precios reales
+const VERDE_TENUE = 'rgba(63, 185, 80, 0.3)'
+const ROJO_TENUE = 'rgba(248, 81, 73, 0.3)'
+
+export function datoVela(vela: Vela): CandlestickData {
+  const dato: CandlestickData = {
+    time: vela.ts as UTCTimestamp,
+    open: vela.apertura,
+    high: vela.maximo,
+    low: vela.minimo,
+    close: vela.cierre,
+  }
+  if (!vela.es_faltante) return dato
+  const color = vela.cierre >= vela.apertura ? VERDE_TENUE : ROJO_TENUE
+  return { ...dato, color, borderColor: color, wickColor: color }
 }
 
 export const OPCIONES_VELAS: CandlestickSeriesPartialOptions = {

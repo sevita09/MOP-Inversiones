@@ -8,7 +8,7 @@ import type {
   UTCTimestamp,
 } from 'lightweight-charts'
 import type { Moneda, ReglasBot, TemporalidadBot } from '../../api/tipos'
-import { COLORES, OPCIONES_GRAFICO, OPCIONES_VELAS } from '../grafico/configGrafico'
+import { COLORES, OPCIONES_GRAFICO, OPCIONES_VELAS, datoVela } from '../grafico/configGrafico'
 import { usarVelas } from '../../hooks/usarVelas'
 import { usarPreviewBot } from '../../hooks/usarPreviewBot'
 import './GraficoPreviewBot.css'
@@ -47,13 +47,7 @@ function GraficoPreviewBot({ ticker, temporalidad, moneda, reglas }: Props) {
 
   useEffect(() => {
     if (!serieRef.current) return
-    const datos: CandlestickData[] = velas.map((vela) => ({
-      time: vela.ts as UTCTimestamp,
-      open: vela.apertura,
-      high: vela.maximo,
-      low: vela.minimo,
-      close: vela.cierre,
-    }))
+    const datos: CandlestickData[] = velas.map(datoVela)
     serieRef.current.setData(datos)
     chartRef.current?.timeScale().fitContent()
   }, [velas])
