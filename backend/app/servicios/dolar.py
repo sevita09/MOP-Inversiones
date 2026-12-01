@@ -14,12 +14,13 @@ from __future__ import annotations
 
 import sqlite3
 from bisect import bisect_right
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from app.config import TICKER_CCL_BASE, TICKER_MEP_BASE, tickers_en_pesos
 from app.repositorios.tasas_dolar import CCL, MEP, OFICIAL, guardar_tasas, obtener_tasas
 from app.repositorios.velas import guardar_velas, obtener_velas
 from app.servicios.descarga import descargar_velas
+from app.servicios.periodos import fin_de_periodo, inicio_periodo
 
 # Cada ADR de GGAL en NYSE representa 10 acciones locales
 ACCIONES_POR_ADR = 10
@@ -113,23 +114,11 @@ def _tasa_a_vela(ticker: str, fecha: str, valor: float) -> dict:
     }
 
 
-def _inicio_periodo(ts: int, temporalidad: str) -> int:
-    """Inicio del período (lunes para S, día 1 para M) al que pertenece el ts."""
-    fecha = datetime.fromtimestamp(ts, tz=timezone.utc)
-    if temporalidad == "S":
-        inicio = (fecha - timedelta(days=fecha.weekday())).replace(
-            hour=0, minute=0, second=0, microsecond=0
-        )
-    else:  # M
-        inicio = fecha.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    return int(inicio.timestamp())
-
-
 def resamplear(velas_diarias: list[dict], ticker: str, temporalidad: str) -> list[dict]:
     """Agrupa velas diarias en velas S o M (OHLC del período). Espera orden ascendente."""
     grupos: dict[int, list[dict]] = {}
     for vela in velas_diarias:
-        grupos.setdefault(_inicio_periodo(vela["ts"], temporalidad), []).append(vela)
+        grupos.setdefault(inicio_periodo(vela["ts"], temporalidad), []).append(vela)
     return [
         {
             "ticker": ticker,
@@ -272,14 +261,29 @@ def velas_para_vista(
 
     En USD: si la acción tiene ADR, devuelve la serie del ADR (precio real en el
     exterior, sin pasar por el CCL); si no, convierte la serie local por CCL.
+    Las S y M se arman desde las diarias convertidas (`convertir_periodos_a_usd`).
     """
     serie = serie_de_vista(ticker, moneda)
     if serie != ticker:
         return obtener_velas(conexion, serie, temporalidad, desde, hasta)
     velas = obtener_velas(conexion, ticker, temporalidad, desde, hasta)
     if moneda == "USD":
-        velas = convertir_velas_a_usd(conexion, ticker, velas)
+        if temporalidad in ("S", "M"):
+            velas = convertir_periodos_a_usd(conexion, ticker, temporalidad, velas)
+        else:
+            velas = convertir_velas_a_usd(conexion, ticker, velas)
     return velas
+
+
+def _dividir(vela: dict, tasa: float) -> dict:
+    """La vela con su OHLC dividido por la tasa."""
+    return dict(
+        vela,
+        apertura=round(vela["apertura"] / tasa, 4),
+        maximo=round(vela["maximo"] / tasa, 4),
+        minimo=round(vela["minimo"] / tasa, 4),
+        cierre=round(vela["cierre"] / tasa, 4),
+    )
 
 
 def convertir_velas_a_usd(
@@ -301,13 +305,66 @@ def convertir_velas_a_usd(
         tasa = tasa_ccl_para_ts(fechas, valores, vela["ts"])
         if tasa is None:
             continue  # sin tasa vigente para esa fecha
-        convertidas.append(
-            dict(
-                vela,
-                apertura=round(vela["apertura"] / tasa, 4),
-                maximo=round(vela["maximo"] / tasa, 4),
-                minimo=round(vela["minimo"] / tasa, 4),
-                cierre=round(vela["cierre"] / tasa, 4),
+        convertidas.append(_dividir(vela, tasa))
+    return convertidas
+
+
+def convertir_periodos_a_usd(
+    conexion: sqlite3.Connection, ticker: str, temporalidad: str, velas: list[dict]
+) -> list[dict]:
+    """Velas S o M en USD armadas desde las diarias ya convertidas.
+
+    No alcanza con dividir la vela del período por una tasa: su `ts` es el
+    inicio del período, así que el cierre de fin de mes quedaba dividido por el
+    CCL del día 1 (hasta 40% de error en los meses en que saltó el dólar). Cada
+    diaria se divide por el CCL de su día y el período toma la apertura de la
+    primera, el cierre de la última y los extremos de todas: lo que habría
+    marcado el papel si cotizara en dólares.
+
+    De la vela guardada quedan el `ts`, el volumen y la marca de faltante, así
+    las series en pesos y en dólares tienen las mismas velas. Un período sin
+    diarias reales usa la tasa de su último día, que es la de su cierre.
+    """
+    if not se_convierte_a_usd(ticker, conexion) or not velas:
+        return velas
+    fechas, valores = serie_ccl(conexion)
+    if not fechas:
+        return []
+
+    primer_inicio = inicio_periodo(velas[0]["ts"], temporalidad)
+    ultimo_inicio = inicio_periodo(velas[-1]["ts"], temporalidad)
+    diarias = obtener_velas(
+        conexion,
+        ticker,
+        "D",
+        desde=primer_inicio,
+        hasta=fin_de_periodo(ultimo_inicio, temporalidad) - 1,
+    )
+    diarias_usd = []
+    for diaria in diarias:
+        if diaria.get("es_faltante") or diaria["cierre"] <= 0:
+            continue  # un placeholder no es un precio que existió
+        tasa = tasa_ccl_para_ts(fechas, valores, diaria["ts"])
+        if tasa is not None:
+            diarias_usd.append(_dividir(diaria, tasa))
+    por_periodo = {r["ts"]: r for r in resamplear(diarias_usd, ticker, temporalidad)}
+
+    convertidas = []
+    for vela in velas:
+        inicio = inicio_periodo(vela["ts"], temporalidad)
+        periodo = por_periodo.get(inicio)
+        if periodo is not None:
+            convertidas.append(
+                dict(
+                    vela,
+                    apertura=periodo["apertura"],
+                    maximo=periodo["maximo"],
+                    minimo=periodo["minimo"],
+                    cierre=periodo["cierre"],
+                )
             )
-        )
+            continue
+        tasa = tasa_ccl_para_ts(fechas, valores, fin_de_periodo(inicio, temporalidad) - 1)
+        if tasa is not None:
+            convertidas.append(_dividir(vela, tasa))
     return convertidas
