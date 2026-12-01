@@ -14,8 +14,10 @@ def _ts(fecha: str) -> int:
     return int(datetime.strptime(fecha, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp())
 
 
-def _velas(conexion, ticker, desde, precios, faltantes=()):
+def _velas(conexion, ticker, desde, precios, faltantes=(), hora=0):
+    """Velas diarias desde `desde`; `hora` (UTC) imita el ts de cada mercado."""
     inicio = datetime.strptime(desde, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    inicio += timedelta(hours=hora)
     guardar_velas(
         conexion,
         [
@@ -98,19 +100,95 @@ def test_recalcular_guarda_la_serie(conexion):
 
 
 def test_la_actualizacion_es_incremental(conexion):
-    """Tras un sync solo se calculan las velas nuevas, no diez años de historia."""
-    _velas(conexion, "GGAL", "2026-01-05", [100, 110])
-    assert recalcular_serie(conexion, "GGAL", "D", "ARS") == 1
+    """Tras un sync se rehace el último retorno y se suman los nuevos, no diez años."""
+    _velas(conexion, "GGAL", "2026-01-05", [100, 110, 121])
+    assert recalcular_serie(conexion, "GGAL", "D", "ARS") == 2
 
-    _velas(conexion, "GGAL", "2026-01-05", [100, 110, 121, 133.1])
-    assert recalcular_serie(conexion, "GGAL", "D", "ARS") == 2  # solo las dos nuevas
-    assert len(repo.obtener(conexion, "GGAL", "D", "ARS")) == 3
+    _velas(conexion, "GGAL", "2026-01-05", [100, 110, 121, 133.1, 146.41])
+    assert recalcular_serie(conexion, "GGAL", "D", "ARS") == 3  # el último + los dos nuevos
+    assert len(repo.obtener(conexion, "GGAL", "D", "ARS")) == 4
 
 
 def test_recalcular_completo_rehace_todo(conexion):
     _velas(conexion, "GGAL", "2026-01-05", [100, 110, 121])
     recalcular_serie(conexion, "GGAL", "D", "ARS")
     assert recalcular_serie(conexion, "GGAL", "D", "ARS", completo=True) == 2
+
+
+# --- paso del tiempo: la vela en curso cambia entre un sync y el siguiente ---
+
+
+def _retornos(conexion, ticker="GGAL", temporalidad="D", moneda="ARS"):
+    return [round(r["retorno"], 8) for r in repo.obtener(conexion, ticker, temporalidad, moneda)]
+
+
+def test_el_retorno_de_la_vela_en_curso_se_actualiza(conexion):
+    """El bug de v8.1: el retorno quedaba con el precio del primer sync de la rueda."""
+    _velas(conexion, "GGAL", "2026-01-05", [100, 105])  # 10:15, la rueda recién abre
+    recalcular_serie(conexion, "GGAL", "D", "ARS")
+
+    _velas(conexion, "GGAL", "2026-01-05", [100, 90])  # al cierre terminó cayendo
+    recalcular_serie(conexion, "GGAL", "D", "ARS")
+
+    assert _retornos(conexion) == [round(math.log(0.9), 8)]
+
+
+def test_al_abrir_la_rueda_siguiente_la_anterior_queda_con_su_cierre(conexion):
+    """La rueda en curso del sync anterior cierra en el mismo sync que trae la nueva."""
+    _velas(conexion, "GGAL", "2026-01-05", [100, 105])
+    recalcular_serie(conexion, "GGAL", "D", "ARS")
+
+    _velas(conexion, "GGAL", "2026-01-05", [100, 90, 95])
+    recalcular_serie(conexion, "GGAL", "D", "ARS")
+
+    assert _retornos(conexion) == [round(math.log(0.9), 8), round(math.log(95 / 90), 8)]
+
+
+def test_la_suma_del_periodo_da_el_cambio_real(conexion):
+    """Varios syncs con la vela moviéndose: el total tiene que ser ln(final/inicial)."""
+    for precios in ([100, 101], [100, 97], [100, 97, 99], [100, 97, 93], [100, 97, 93, 120]):
+        _velas(conexion, "GGAL", "2026-01-05", precios)
+        recalcular_serie(conexion, "GGAL", "D", "ARS")
+
+    assert round(sum(_retornos(conexion)), 6) == round(math.log(120 / 100), 6)
+
+
+def test_en_usd_con_adr_el_incremental_encadena_contra_la_vela_del_adr(conexion):
+    """La serie del ADR tiene la hora de NYSE (05:00 UTC) y la local la de BYMA
+    (03:00): buscar la vela previa en la local cae en la misma rueda, y el
+    recálculo se quedaba sin con qué encadenar el último retorno (lo borraba)."""
+    _velas(conexion, "GGAL", "2026-01-05", [1000, 1100, 1210], hora=3)
+    _velas(conexion, "GGAL.ADR", "2026-01-05", [10, 11, 12.1], hora=5)
+    recalcular_serie(conexion, "GGAL", "D", "USD")
+    for _ in range(3):  # syncs sin velas nuevas: no tiene que perder nada
+        recalcular_serie(conexion, "GGAL", "D", "USD")
+    assert _retornos(conexion, moneda="USD") == [round(math.log(1.1), 8)] * 2
+
+    _velas(conexion, "GGAL.ADR", "2026-01-05", [10, 11, 9.9], hora=5)  # la rueda en curso cae
+    recalcular_serie(conexion, "GGAL", "D", "USD")
+    assert _retornos(conexion, moneda="USD") == [round(math.log(1.1), 8), round(math.log(0.9), 8)]
+
+
+def test_si_la_ultima_vela_pasa_a_faltante_su_retorno_se_borra(conexion):
+    _velas(conexion, "GGAL", "2026-01-05", [100, 110, 121])
+    recalcular_serie(conexion, "GGAL", "D", "ARS")
+
+    _velas(conexion, "GGAL", "2026-01-05", [100, 110, 121], faltantes=(2,))
+    recalcular_serie(conexion, "GGAL", "D", "ARS")
+
+    assert _retornos(conexion) == [round(math.log(1.1), 8)]
+
+
+def test_recalcular_completo_borra_retornos_que_ya_no_corresponden(conexion):
+    _velas(conexion, "GGAL", "2026-01-05", [100, 110, 121])
+    repo.guardar(
+        conexion,
+        [{"ticker": "GGAL", "temporalidad": "D", "moneda": "ARS", "ts": _ts("2025-12-01"), "retorno": 9.9}],
+    )
+
+    recalcular_serie(conexion, "GGAL", "D", "ARS", completo=True)
+
+    assert _retornos(conexion) == [round(math.log(1.1), 8)] * 2
 
 
 def test_en_usd_el_retorno_descuenta_el_dolar(conexion):
