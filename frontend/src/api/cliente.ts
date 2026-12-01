@@ -29,6 +29,7 @@ import type {
   LotesDeTicker,
   OperacionesDeTicker,
   Split,
+  SplitPropuesto,
   SplitNuevo,
   Tenencias,
   Transaccion,
@@ -365,6 +366,18 @@ export function crearSplit(datos: SplitNuevo): Promise<Split> {
 
 export function eliminarSplit(id: number): Promise<void> {
   return fetchJson('/api/cartera/splits/' + id, { method: 'DELETE' })
+}
+
+export function obtenerSplitsPropuestos(): Promise<SplitPropuesto[]> {
+  return obtenerJson<SplitPropuesto[]>('/api/cartera/splits/propuestos')
+}
+
+export function registrarSplitPropuesto(id: number): Promise<Split> {
+  return fetchJson<Split>(`/api/cartera/splits/propuestos/${id}/registrar`, { method: 'POST' })
+}
+
+export function descartarSplitPropuesto(id: number): Promise<void> {
+  return fetchJson(`/api/cartera/splits/propuestos/${id}/descartar`, { method: 'POST' })
 }
 
 export function obtenerTenencias(): Promise<Tenencias> {

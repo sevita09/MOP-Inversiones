@@ -26,6 +26,7 @@ from app.servicios.cartera.comisiones import (
     tasas,
 )
 from app.servicios.cartera.benchmarks import comparacion
+from app.servicios.cartera import splits_propuestos
 from app.servicios.cartera.captura import captura_del_recorrido
 from app.servicios.cartera.escenarios import (
     escenarios_de,
@@ -130,6 +131,27 @@ def crear_split(body: SplitPeticion, conexion: sqlite3.Connection = Depends(cone
 def eliminar_split(id_split: int, conexion: sqlite3.Connection = Depends(conexion_api)):
     if not repo_splits.eliminar(conexion, id_split):
         raise HTTPException(404, "Split no encontrado")
+    return {"ok": True}
+
+
+@router.get("/splits/propuestos")
+def listar_splits_propuestos(conexion: sqlite3.Connection = Depends(conexion_api)):
+    """Splits que informó Yahoo y afectan operaciones tuyas: se registran si confirmás."""
+    return splits_propuestos.propuestos(conexion)
+
+
+@router.post("/splits/propuestos/{id_detectado}/registrar", status_code=201)
+def registrar_split_propuesto(id_detectado: int, conexion: sqlite3.Connection = Depends(conexion_api)):
+    creado = splits_propuestos.registrar(conexion, id_detectado)
+    if creado is None:
+        raise HTTPException(404, "No hay un split propuesto con ese id")
+    return creado
+
+
+@router.post("/splits/propuestos/{id_detectado}/descartar")
+def descartar_split_propuesto(id_detectado: int, conexion: sqlite3.Connection = Depends(conexion_api)):
+    if not splits_propuestos.descartar(conexion, id_detectado):
+        raise HTTPException(404, "No hay un split propuesto con ese id")
     return {"ok": True}
 
 
