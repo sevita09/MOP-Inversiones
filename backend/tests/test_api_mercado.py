@@ -161,7 +161,7 @@ def test_sync_lanza_y_publica_el_resumen(cliente, conexion):
 
 
 def test_sync_rechaza_si_ya_hay_uno_corriendo(cliente, conexion):
-    def sync_lento(conexion, ahora=None):
+    def sync_lento(conexion, ahora=None, forzar=False):
         time.sleep(0.2)
         return {"velas_guardadas": 0, "pares_sincronizados": 0, "velas_refrescadas": 0, "errores": []}
 
@@ -172,3 +172,29 @@ def test_sync_rechaza_si_ya_hay_uno_corriendo(cliente, conexion):
         assert cliente.post("/api/sync").json() == {"estado": "ya_en_curso"}
         assert cliente.get("/api/sync").json()["en_curso"] is True
         esperar_fin_de_sync()
+
+
+def test_sync_forzado_llega_al_sincronizador(cliente, conexion):
+    """El botón Actualizar pide `forzar`: el sync normal sigue respetando la vigencia."""
+    pedidos = []
+
+    def sync_registrado(conexion, ahora=None, forzar=False):
+        pedidos.append(forzar)
+        return {"velas_guardadas": 0, "pares_sincronizados": 0, "velas_refrescadas": 0, "errores": []}
+
+    with patch.object(sincronizador, "sincronizar_todo", sync_registrado), \
+         patch.object(sincronizador, "obtener_conexion", side_effect=lambda: _conexion_propia()), \
+         patch.object(dolar, "descargar_velas", return_value=[]):  # nunca tocar la red
+        assert cliente.post("/api/sync").json() == {"estado": "iniciado"}
+        esperar_fin_de_sync()
+        assert cliente.post("/api/sync", params={"forzar": "true"}).json() == {"estado": "iniciado"}
+        esperar_fin_de_sync()
+    assert pedidos == [False, True]
+
+
+def _conexion_propia():
+    """Base vacía para el thread del sync, que la cierra al terminar."""
+    conexion = sqlite3.connect(":memory:", check_same_thread=False)
+    conexion.row_factory = sqlite3.Row
+    conexion.executescript(ESQUEMA)
+    return conexion

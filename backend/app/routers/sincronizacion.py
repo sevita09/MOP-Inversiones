@@ -16,8 +16,9 @@ router = APIRouter(prefix="/api")
 
 
 @router.post("/sync")
-def lanzar_sync():
-    if sincronizar_en_background():
+def lanzar_sync(forzar: bool = False):
+    """`forzar` baja H y D aunque estén vigentes (botón Actualizar)."""
+    if sincronizar_en_background(forzar=forzar):
         return {"estado": "iniciado"}
     return {"estado": "ya_en_curso"}
 

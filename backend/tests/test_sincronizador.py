@@ -129,3 +129,38 @@ def test_sincronizar_todo_acumula_errores_sin_frenar(conexion):
     assert len(resumen["errores"]) == 1
     assert "GGAL/D" in resumen["errores"][0]
     assert len(obtener_velas(conexion, "YPFD", "D")) == 1
+
+
+# --- Botón Actualizar: sync forzado ---
+
+
+def test_forzar_descarga_h_y_d_aunque_esten_vigentes(conexion):
+    for temporalidad in ("H", "D"):
+        registrar_sync(conexion, "GGAL", temporalidad, hace(minutes=5))
+        with patch.object(sincronizador, "descargar_velas", return_value=[]) as descarga:
+            sincronizar_ticker(conexion, "GGAL", temporalidad, AHORA, forzar=True)
+        descarga.assert_called_once()
+        # Queda registrado: el header muestra la hora del sync forzado
+        assert obtener_ultima_sync(conexion, "GGAL", temporalidad) == AHORA.isoformat()
+
+
+def test_forzar_respeta_la_vigencia_de_s_y_m(conexion):
+    """S y M en curso salen de las diarias: forzarlas duplicaría las descargas."""
+    for temporalidad in ("S", "M"):
+        registrar_sync(conexion, "GGAL", temporalidad, hace(days=1))
+        with patch.object(sincronizador, "descargar_velas") as descarga:
+            assert sincronizar_ticker(conexion, "GGAL", temporalidad, AHORA, forzar=True) == 0
+        descarga.assert_not_called()
+
+
+def test_sincronizar_todo_forzado_baja_lo_vigente(conexion):
+    registrar_sync(conexion, "GGAL", "D", hace(hours=1))
+    with patch.object(sincronizador, "todos_los_tickers", return_value=["GGAL"]), \
+         patch.object(sincronizador, "TEMPORALIDADES", ["D"]), \
+         patch("app.config.ADR", {}), \
+         patch.object(
+             sincronizador, "descargar_velas", return_value=[vela_diaria(LUNES)]
+         ) as descarga:
+        assert sincronizar_todo(conexion, AHORA)["velas_guardadas"] == 0  # vigente
+        assert sincronizar_todo(conexion, AHORA, forzar=True)["velas_guardadas"] == 1
+    descarga.assert_called_once()

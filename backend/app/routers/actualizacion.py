@@ -15,8 +15,9 @@ def version():
 
 
 @router.get("/actualizacion")
-def actualizacion():
-    return estado_actualizacion()
+def actualizacion(forzar: bool = False):
+    """`forzar` saltea el caché de 15 minutos (botón Actualizar)."""
+    return estado_actualizacion(forzar=forzar)
 
 
 @router.post("/actualizacion/instalar")

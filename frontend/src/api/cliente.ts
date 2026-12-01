@@ -76,8 +76,9 @@ export function obtenerAdr(ticker: string): Promise<{ adr: InfoAdr | null }> {
   return obtenerJson<{ adr: InfoAdr | null }>(`/api/adr?ticker=${ticker}`)
 }
 
-export function obtenerActualizacion(): Promise<EstadoActualizacion> {
-  return obtenerJson<EstadoActualizacion>('/api/actualizacion')
+/** `forzar` saltea el caché de 15 minutos del backend (botón Actualizar). */
+export function obtenerActualizacion(forzar = false): Promise<EstadoActualizacion> {
+  return obtenerJson<EstadoActualizacion>(`/api/actualizacion${forzar ? '?forzar=true' : ''}`)
 }
 
 export function obtenerVersion(): Promise<{ version: string; canal: string }> {
@@ -86,6 +87,14 @@ export function obtenerVersion(): Promise<{ version: string; canal: string }> {
 
 export function obtenerEstadoSync(): Promise<{ en_curso: boolean; ultima_sync: string | null }> {
   return obtenerJson<{ en_curso: boolean; ultima_sync: string | null }>('/api/sync')
+}
+
+/** `forzar` baja H y D aunque estén vigentes (botón Actualizar). */
+export function lanzarSync(forzar = false): Promise<{ estado: 'iniciado' | 'ya_en_curso' }> {
+  return fetchJson<{ estado: 'iniciado' | 'ya_en_curso' }>(
+    `/api/sync${forzar ? '?forzar=true' : ''}`,
+    { method: 'POST' },
+  )
 }
 
 export function instalarActualizacion(): Promise<{ instalando: string }> {

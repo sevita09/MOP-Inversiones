@@ -30,6 +30,11 @@ VIGENCIA_POR_TEMPORALIDAD = {
     "M": 30 * 86400,
 }
 
+# El botón Actualizar fuerza las que se mueven en el día. S y M en curso se
+# completan igual con las diarias (`refrescar_velas_en_curso`): forzarlas
+# duplicaría las descargas sin cambiar lo que se ve
+TEMPORALIDADES_FORZABLES = ("H", "D")
+
 
 def vigencia_actual(temporalidad: str, ahora: Optional[datetime] = None) -> float:
     """En rueda, la vela horaria y la diaria en curso envejecen a los 15 minutos
@@ -58,15 +63,19 @@ def sincronizar_ticker(
     temporalidad: str,
     ahora: Optional[datetime] = None,
     simbolo: Optional[str] = None,
+    forzar: bool = False,
 ) -> int:
     """Sincroniza un ticker/temporalidad si está vencido. Devuelve velas guardadas.
 
     La primera vez baja toda la historia configurada; después solo el delta
     desde la última vela guardada (inclusive, para refrescar la vela en curso).
     `simbolo` fuerza el símbolo de Yahoo (tickers agregados por el usuario).
+    `forzar` descarga H y D aunque estén vigentes (botón Actualizar).
     """
     ahora = ahora or datetime.now(timezone.utc)
-    if not esta_vencido(obtener_ultima_sync(conexion, ticker, temporalidad), temporalidad, ahora):
+    forzada = forzar and temporalidad in TEMPORALIDADES_FORZABLES
+    ultima_sync = obtener_ultima_sync(conexion, ticker, temporalidad)
+    if not forzada and not esta_vencido(ultima_sync, temporalidad, ahora):
         return 0
 
     desde = obtener_ultimo_ts(conexion, ticker, temporalidad)
@@ -131,9 +140,12 @@ def refrescar_velas_en_curso(conexion: sqlite3.Connection, ticker: str) -> int:
 
 
 def sincronizar_todo(
-    conexion: sqlite3.Connection, ahora: Optional[datetime] = None
+    conexion: sqlite3.Connection, ahora: Optional[datetime] = None, forzar: bool = False
 ) -> dict:
-    """Recorre todos los tickers y temporalidades. Devuelve el resumen del sync."""
+    """Recorre todos los tickers y temporalidades. Devuelve el resumen del sync.
+
+    Con `forzar` (botón Actualizar) baja H y D de todos aunque estén vigentes.
+    """
     resumen = {
         "velas_guardadas": 0,
         "pares_sincronizados": 0,
@@ -150,7 +162,9 @@ def sincronizar_todo(
     for ticker, simbolo in pares:
         for temporalidad in TEMPORALIDADES:
             try:
-                guardadas = sincronizar_ticker(conexion, ticker, temporalidad, ahora, simbolo)
+                guardadas = sincronizar_ticker(
+                    conexion, ticker, temporalidad, ahora, simbolo, forzar
+                )
             except Exception as error:
                 resumen["errores"].append(f"{ticker}/{temporalidad}: {error}")
                 continue
@@ -169,7 +183,7 @@ def ultimo_resumen() -> Optional[dict]:
     return _ultimo_resumen
 
 
-def sincronizar_en_background() -> bool:
+def sincronizar_en_background(forzar: bool = False) -> bool:
     """Lanza sincronizar_todo en un thread aparte.
 
     Devuelve False sin hacer nada si ya hay un sync corriendo.
@@ -195,7 +209,7 @@ def sincronizar_en_background() -> bool:
         try:
             conexion = obtener_conexion()  # cada thread necesita su conexión
             try:
-                resumen = sincronizar_todo(conexion)
+                resumen = sincronizar_todo(conexion, forzar=forzar)
                 resumen["reparacion"] = reparar_todo(conexion)
                 # El dólar depende de las velas ya sincronizadas y reparadas
                 resumen["ccl"] = sincronizar_ccl(conexion)
