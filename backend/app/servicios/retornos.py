@@ -38,8 +38,9 @@ MONEDAS = ("ARS", "USD")
 
 # Versión del cálculo de los retornos guardados. Subirla rehace toda la tabla en
 # el próximo sync. 2: v8.3.4, el último retorno de cada serie quedaba congelado
-# en el primer sync de su vela.
-VERSION_RETORNOS = 2
+# en el primer sync de su vela. 3: v8.3.6, las velas S y M en USD de los papeles
+# sin ADR se dividían por el CCL del inicio del período.
+VERSION_RETORNOS = 3
 CLAVE_VERSION = "version_retornos"
 
 # D, S y M: la horaria no aporta a estacionalidad ni correlaciones
