@@ -12,6 +12,8 @@ export const EVENTO_ACTUALIZAR = 'mop:actualizar-ahora'
 
 // Con un sync en curso se mira cada segundo: el botón muestra el porcentaje
 const UN_SEG = 1000
+// Cuánto queda a la vista "Actualizando 100%" al terminar, antes de volver a "Actualizar"
+const MOSTRAR_EL_100 = 1000
 const QUINCE_MIN = 15 * 60 * 1000
 const UNA_HORA = 60 * 60 * 1000
 
@@ -94,6 +96,17 @@ export function usarEstadoSync(): EstadoSync {
           enCursoRef.current = en_curso
           etapaPrevia.current = etapa
           if (!en_curso) previa.current = ultima_sync
+          if (termino) {
+            // Los últimos pasos tardan menos que una consulta: sin esto, el botón
+            // pasaba de un porcentaje intermedio a "Actualizar" y el final no se veía
+            setEstado({ enCurso: true, ultimaSync: ultima_sync, porcentaje: 100, etapa: null })
+            timer = setTimeout(() => {
+              if (!activo || esta !== ronda) return
+              setEstado({ enCurso: false, ultimaSync: ultima_sync, porcentaje: 0, etapa: null })
+              timer = setTimeout(consultar, proximoIntervaloMs())
+            }, MOSTRAR_EL_100)
+            return
+          }
           setEstado({
             enCurso: en_curso,
             ultimaSync: ultima_sync,

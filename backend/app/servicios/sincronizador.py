@@ -378,13 +378,13 @@ def pasos_posteriores(conexion: sqlite3.Connection) -> list[Paso]:
     )
     from app.servicios.inflacion import generar_retornos, sincronizar_inflacion
     from app.servicios.reparador import reparar_todo, tickers_a_reparar
-    from app.servicios.retornos import recalcular_todo, tickers_a_recalcular
+    from app.servicios.retornos import recalcular_todo
 
     def reparar(conexion, al_terminar):
         return reparar_todo(conexion, al_terminar_ticker=al_terminar)
 
-    def recalcular(conexion, al_terminar):
-        return recalcular_todo(conexion, al_terminar_ticker=al_terminar)["guardados"]
+    def recalcular(conexion):
+        return recalcular_todo(conexion)["guardados"]
 
     return [
         Paso("Reparación de huecos", "reparacion", reparar, len(tickers_a_reparar())),
@@ -394,7 +394,9 @@ def pasos_posteriores(conexion: sqlite3.Connection) -> list[Paso]:
         Paso("Velas del MEP", None, generar_velas_mep),
         Paso("Inflación", "inflacion", sincronizar_inflacion),
         Paso("Dólar oficial", "dolar_oficial", sincronizar_dolar_oficial),
-        Paso("Retornos", "retornos", recalcular, len(tickers_a_recalcular(conexion))),
+        # Un solo paso aunque recorra todos los papeles: tarda menos de un segundo y,
+        # contado papel por papel, era un tercio del porcentaje del botón
+        Paso("Retornos", "retornos", recalcular),
         # La inflación como serie correlacionable
         Paso("Retornos de la inflación", None, generar_retornos),
         # Con los datos al día, los bots activos miran su última barra
