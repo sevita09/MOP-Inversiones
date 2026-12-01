@@ -29,11 +29,18 @@ import sqlite3
 from typing import Optional
 
 from app.config import TEMPORALIDADES_BOTS
+from app.repositorios import configuracion as repo_config
 from app.repositorios import retornos as repo
 from app.servicios.dolar import serie_de_vista, velas_para_vista
 from app.servicios.tickers_extra import universo_completo
 
 MONEDAS = ("ARS", "USD")
+
+# Versión del cálculo de los retornos guardados. Subirla rehace toda la tabla en
+# el próximo sync. 2: v8.3.4, el último retorno de cada serie quedaba congelado
+# en el primer sync de su vela.
+VERSION_RETORNOS = 2
+CLAVE_VERSION = "version_retornos"
 
 # D, S y M: la horaria no aporta a estacionalidad ni correlaciones
 TEMPORALIDADES = TEMPORALIDADES_BOTS
@@ -113,8 +120,12 @@ def recalcular_todo(conexion: sqlite3.Connection, completo: bool = False) -> dic
     """Actualiza los retornos de todo el universo tras un sync.
 
     Es incremental por diseño: el sync corre cada 15 minutos y rehacer diez años
-    de historia cada vez sería tirar trabajo a la basura.
+    de historia cada vez sería tirar trabajo a la basura. La excepción es la
+    primera corrida después de una versión que cambió el cálculo (o arregló sus
+    datos): si la base tiene una `VERSION_RETORNOS` vieja, se rehace todo una vez.
     """
+    version = repo_config.leer_numero(conexion, CLAVE_VERSION, 1)
+    completo = completo or version < VERSION_RETORNOS
     guardados = 0
     errores = []
     for ticker in sorted(universo_completo(conexion)):
@@ -129,4 +140,6 @@ def recalcular_todo(conexion: sqlite3.Connection, completo: bool = False) -> dic
                     # otras series del papel siguen en la transacción
                     errores.append(f"{ticker}/{temporalidad}/{moneda}: {error}")
         conexion.commit()  # un commit por papel, no uno por serie
-    return {"guardados": guardados, "errores": errores}
+    if version < VERSION_RETORNOS:
+        repo_config.guardar(conexion, CLAVE_VERSION, VERSION_RETORNOS)
+    return {"guardados": guardados, "errores": errores, "completo": completo}

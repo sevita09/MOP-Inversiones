@@ -2,10 +2,17 @@
 import math
 from datetime import datetime, timedelta, timezone
 
+from app.repositorios import configuracion as repo_config
 from app.repositorios import retornos as repo
 from app.repositorios.tasas_dolar import guardar_tasas
 from app.repositorios.velas import guardar_velas
-from app.servicios.retornos import calcular, recalcular_serie, recalcular_todo
+from app.servicios.retornos import (
+    CLAVE_VERSION,
+    VERSION_RETORNOS,
+    calcular,
+    recalcular_serie,
+    recalcular_todo,
+)
 
 UN_DIA = 86400
 
@@ -189,6 +196,26 @@ def test_recalcular_completo_borra_retornos_que_ya_no_corresponden(conexion):
     recalcular_serie(conexion, "GGAL", "D", "ARS", completo=True)
 
     assert _retornos(conexion) == [round(math.log(1.1), 8)] * 2
+
+
+def test_una_base_vieja_se_recalcula_entera_una_sola_vez(conexion):
+    """Al actualizar, el primer sync rehace los retornos congelados de toda la historia."""
+    _velas(conexion, "GGAL", "2026-01-05", [100, 90, 95])
+    congelado = {"ticker": "GGAL", "temporalidad": "D", "moneda": "ARS", "retorno": 0.05}
+    repo.guardar(
+        conexion,
+        [
+            {**congelado, "ts": _ts("2026-01-06")},  # quedó con el 105 del primer sync
+            {**congelado, "ts": _ts("2026-01-07"), "retorno": round(math.log(95 / 90), 8)},
+        ],
+    )
+
+    resumen = recalcular_todo(conexion)
+    assert resumen["completo"] is True
+    assert _retornos(conexion)[0] == round(math.log(0.9), 8)
+    assert repo_config.leer(conexion, CLAVE_VERSION) == str(VERSION_RETORNOS)
+
+    assert recalcular_todo(conexion)["completo"] is False  # de ahí en más, incremental
 
 
 def test_en_usd_el_retorno_descuenta_el_dolar(conexion):
