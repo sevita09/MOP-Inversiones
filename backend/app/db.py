@@ -23,6 +23,16 @@ CREATE TABLE IF NOT EXISTS velas (
     PRIMARY KEY (ticker, temporalidad, ts)
 );
 
+-- Veces que la reparación pidió a Yahoo cada vela faltante sin recuperarla:
+-- a los 3 intentos se la da por definitiva y queda interpolada
+CREATE TABLE IF NOT EXISTS intentos_faltantes (
+    ticker       TEXT NOT NULL,
+    temporalidad TEXT NOT NULL,
+    ts           INTEGER NOT NULL,
+    intentos     INTEGER NOT NULL,
+    PRIMARY KEY (ticker, temporalidad, ts)
+);
+
 CREATE TABLE IF NOT EXISTS registro_sync (
     ticker       TEXT NOT NULL,
     temporalidad TEXT NOT NULL,

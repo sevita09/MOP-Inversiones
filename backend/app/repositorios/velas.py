@@ -47,10 +47,13 @@ def obtener_calendario(
     conexion: sqlite3.Connection,
     tickers: list,
     temporalidad: str,
-    desde: int,
-    hasta: int,
+    desde: Optional[int] = None,
+    hasta: Optional[int] = None,
 ) -> list:
-    """Timestamps donde al menos uno de los tickers tiene vela real, ordenados."""
+    """Timestamps donde al menos uno de los tickers tiene vela real, ordenados.
+
+    Sin `desde` ni `hasta`, toda la historia.
+    """
     if not tickers:
         return []
     marcadores = ",".join("?" * len(tickers))
@@ -61,20 +64,63 @@ def obtener_calendario(
           AND es_faltante = 0 AND ticker IN ({marcadores})
         ORDER BY ts
         """,
-        [temporalidad, desde, hasta, *tickers],
+        [
+            temporalidad,
+            desde if desde is not None else -(2**62),
+            hasta if hasta is not None else 2**62,
+            *tickers,
+        ],
     ).fetchall()
     return [fila["ts"] for fila in filas]
 
 
-def obtener_ts_faltantes(
-    conexion: sqlite3.Connection, ticker: str, temporalidad: str
+def obtener_ts_a_reintentar(
+    conexion: sqlite3.Connection,
+    ticker: str,
+    temporalidad: str,
+    desde: Optional[int],
+    maximo_intentos: int,
 ) -> list:
-    """Timestamps de las velas marcadas como faltantes, ordenados."""
+    """Faltantes que todavía vale la pena pedirle a Yahoo, ordenados.
+
+    Los que no agotaron sus intentos y, con `desde`, los que no son más viejos
+    que eso (Yahoo no da la horaria de hace más de 730 días).
+    """
     filas = conexion.execute(
-        "SELECT ts FROM velas WHERE ticker = ? AND temporalidad = ? AND es_faltante = 1 ORDER BY ts",
-        (ticker, temporalidad),
+        """
+        SELECT v.ts FROM velas v
+        LEFT JOIN intentos_faltantes i
+          ON i.ticker = v.ticker AND i.temporalidad = v.temporalidad AND i.ts = v.ts
+        WHERE v.ticker = ? AND v.temporalidad = ? AND v.es_faltante = 1
+          AND v.ts >= ? AND COALESCE(i.intentos, 0) < ?
+        ORDER BY v.ts
+        """,
+        (ticker, temporalidad, desde if desde is not None else -(2**62), maximo_intentos),
     ).fetchall()
     return [fila["ts"] for fila in filas]
+
+
+def anotar_intentos(
+    conexion: sqlite3.Connection,
+    ticker: str,
+    temporalidad: str,
+    fallidos: Iterable[int],
+    recuperados: Iterable[int] = (),
+) -> None:
+    """Suma un intento a los faltantes que Yahoo no devolvió y olvida los recuperados."""
+    conexion.executemany(
+        """
+        INSERT INTO intentos_faltantes (ticker, temporalidad, ts, intentos)
+        VALUES (?, ?, ?, 1)
+        ON CONFLICT (ticker, temporalidad, ts) DO UPDATE SET intentos = intentos + 1
+        """,
+        [(ticker, temporalidad, ts) for ts in fallidos],
+    )
+    conexion.executemany(
+        "DELETE FROM intentos_faltantes WHERE ticker = ? AND temporalidad = ? AND ts = ?",
+        [(ticker, temporalidad, ts) for ts in recuperados],
+    )
+    conexion.commit()
 
 
 def contar_faltantes(conexion: sqlite3.Connection) -> list:
