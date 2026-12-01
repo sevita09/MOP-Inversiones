@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { instalarActualizacion } from '../api/cliente'
 import { usarActualizacion } from '../hooks/usarActualizacion'
+import { EVENTO_ACTUALIZAR } from '../hooks/usarEstadoSync'
 import './AvisoActualizacion.css'
 
 type Fase = 'aviso' | 'confirmando' | 'instalando' | 'error'
@@ -10,6 +11,13 @@ function AvisoActualizacion() {
   const estado = usarActualizacion()
   const [fase, setFase] = useState<Fase>('aviso')
   const [oculto, setOculto] = useState(false)
+
+  // Tocar Actualizar es pedir que busque versión: si la había ocultado, vuelve
+  useEffect(() => {
+    const mostrar = () => setOculto(false)
+    window.addEventListener(EVENTO_ACTUALIZAR, mostrar)
+    return () => window.removeEventListener(EVENTO_ACTUALIZAR, mostrar)
+  }, [])
 
   if (!estado?.hay_nueva || oculto) return null
 

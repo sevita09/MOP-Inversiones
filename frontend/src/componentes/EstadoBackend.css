@@ -31,3 +31,42 @@
 .estado-sin_conexion .punto {
   background-color: #f85149;
 }
+
+.boton-actualizar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  background: none;
+  color: #c9d1d9;
+  font-size: 12px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.boton-actualizar:hover:not(:disabled) {
+  background-color: #21262d;
+  border-color: #8b949e;
+}
+
+.boton-actualizar:disabled {
+  color: #6e7681;
+  cursor: default;
+}
+
+.icono-actualizar {
+  display: inline-block;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.boton-actualizar.girando .icono-actualizar {
+  animation: girar-actualizar 1s linear infinite;
+}
+
+@keyframes girar-actualizar {
+  to {
+    transform: rotate(360deg);
+  }
+}

@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import { usarEstadoBackend } from '../hooks/usarEstadoBackend'
-import { usarEstadoSync } from '../hooks/usarEstadoSync'
+import { actualizarAhora, usarEstadoSync } from '../hooks/usarEstadoSync'
 import { usarVersion } from '../hooks/usarVersion'
 import './EstadoBackend.css'
 
@@ -12,11 +13,21 @@ function formatearMomento(iso: string): string {
   })
 }
 
-/** Estado en el header: versión + punto de conexión + última actualización. */
+/** Estado en el header: versión + punto de conexión + última actualización + botón Actualizar. */
 function EstadoBackend() {
   const conexion = usarEstadoBackend()
   const { version } = usarVersion()
   const { enCurso, ultimaSync } = usarEstadoSync()
+  const [pidiendo, setPidiendo] = useState(false)
+
+  const actualizar = () => {
+    setPidiendo(true)
+    actualizarAhora()
+      .catch(() => {
+        // Backend caído: el punto rojo ya lo dice, no hay nada más que mostrar
+      })
+      .finally(() => setPidiendo(false))
+  }
 
   if (conexion === 'sin_conexion') {
     return (
@@ -40,6 +51,15 @@ function EstadoBackend() {
           </span>
         )
       )}
+      <button
+        className={`boton-actualizar${enCurso ? ' girando' : ''}`}
+        onClick={actualizar}
+        disabled={enCurso || pidiendo}
+        title="Bajar los precios de todos los papeles y buscar una versión nueva"
+      >
+        <span className="icono-actualizar" aria-hidden="true">↻</span>
+        Actualizar
+      </button>
     </span>
   )
 }
