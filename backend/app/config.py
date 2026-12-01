@@ -55,8 +55,11 @@ TICKERS_DOLAR = ["DOLARCCL", "DOLARMEP", "DOLAROF"]
 # Acciones locales que además cotizan en el exterior como ADR.
 # byma -> (símbolo del ADR en Yahoo, acciones locales por cada ADR).
 # En USD estas se muestran con el precio real del ADR (no la acción ÷ CCL).
+# Ratios de hoy. Si Yahoo informa un split de la acción o del ADR, el ratio se
+# corrige solo (`servicios/adr.py`); estos quedan como punto de partida.
+# YPFD pasó de 1 a 10 con su split local 10:1 del 3/8/2026.
 ADR = {
-    "GGAL": ("GGAL", 10), "YPFD": ("YPF", 1), "BMA": ("BMA", 10),
+    "GGAL": ("GGAL", 10), "YPFD": ("YPF", 10), "BMA": ("BMA", 10),
     "SUPV": ("SUPV", 5), "PAMP": ("PAM", 25), "TGSU2": ("TGS", 5),
     "CEPU": ("CEPU", 10), "EDN": ("EDN", 20), "LOMA": ("LOMA", 5),
     "TECO2": ("TEO", 5), "CRES": ("CRESY", 10), "IRSA": ("IRS", 10),

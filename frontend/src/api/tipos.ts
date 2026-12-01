@@ -212,6 +212,14 @@ export interface Split {
   creado: string
 }
 
+// Split que informó Yahoo y afecta operaciones tuyas: se registra si confirmás
+export interface SplitPropuesto {
+  id: number
+  ticker: string
+  fecha: string
+  ratio: number
+}
+
 export interface SplitNuevo {
   ticker: string
   fecha: string

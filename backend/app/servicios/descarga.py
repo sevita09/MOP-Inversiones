@@ -131,23 +131,48 @@ def _resultado(futuro: Future):
 
 
 def convertir_historia(historia, ticker: str, temporalidad: str) -> list[dict]:
-    """Convierte el DataFrame de yfinance a dicts de velas, filtrando inválidas."""
+    """Convierte el DataFrame de yfinance a dicts de velas, filtrando inválidas.
+
+    Yahoo marca el día de un split (`Stock Splits`: 10 = 10:1; 0,33 = inverso
+    1:3) y la vela de ese día lo lleva en `split`. A veces la fila del split
+    viene sin precios (SNDK, 20/11/2026): la marca pasa a la vela siguiente, o a
+    la anterior si no hay, con su fecha en `ts_split`. El sync, al verla, vuelve
+    a bajar la historia del papel (servicios/splits).
+    """
     velas = []
+    split_suelto = None  # (ts, ratio) de una fila sin precios
     for indice, fila in historia.iterrows():
+        split = _split_de(fila)
         precios = [fila["Open"], fila["High"], fila["Low"], fila["Close"]]
         if any(math.isnan(precio) or precio <= 0 for precio in precios):
+            if split:
+                split_suelto = (int(indice.timestamp()), split)
             continue
         volumen = fila.get("Volume", 0.0)
-        velas.append(
-            {
-                "ticker": ticker,
-                "temporalidad": temporalidad,
-                "ts": int(indice.timestamp()),
-                "apertura": float(fila["Open"]),
-                "maximo": float(fila["High"]),
-                "minimo": float(fila["Low"]),
-                "cierre": float(fila["Close"]),
-                "volumen": 0.0 if math.isnan(volumen) else float(volumen),
-            }
-        )
+        vela = {
+            "ticker": ticker,
+            "temporalidad": temporalidad,
+            "ts": int(indice.timestamp()),
+            "apertura": float(fila["Open"]),
+            "maximo": float(fila["High"]),
+            "minimo": float(fila["Low"]),
+            "cierre": float(fila["Close"]),
+            "volumen": 0.0 if math.isnan(volumen) else float(volumen),
+        }
+        if split:
+            vela["split"] = split
+        elif split_suelto:
+            vela["ts_split"], vela["split"] = split_suelto
+            split_suelto = None
+        velas.append(vela)
+    if split_suelto and velas and "split" not in velas[-1]:
+        velas[-1]["ts_split"], velas[-1]["split"] = split_suelto
     return velas
+
+
+def _split_de(fila) -> float:
+    """El ratio del split que marca la fila, o 0 si no hay."""
+    split = fila.get("Stock Splits", 0.0)
+    if not split or math.isnan(split) or split == 1:
+        return 0.0
+    return float(split)

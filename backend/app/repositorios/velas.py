@@ -123,6 +123,15 @@ def anotar_intentos(
     conexion.commit()
 
 
+def borrar_serie(conexion: sqlite3.Connection, ticker: str, temporalidad: str) -> None:
+    """Borra las velas de una serie y sus intentos de reparación (para rehacerla entera)."""
+    for tabla in ("velas", "intentos_faltantes"):
+        conexion.execute(
+            f"DELETE FROM {tabla} WHERE ticker = ? AND temporalidad = ?", (ticker, temporalidad)
+        )
+    conexion.commit()
+
+
 def contar_faltantes(conexion: sqlite3.Connection) -> list:
     """Cantidad de velas faltantes por ticker y temporalidad."""
     filas = conexion.execute(

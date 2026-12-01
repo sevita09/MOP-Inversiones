@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Transaccion } from '../../api/tipos'
 import LogoTicker from '../../componentes/LogoTicker'
+import AvisoSplits from '../../componentes/cartera/AvisoSplits'
 import ConfigComisiones from '../../componentes/cartera/ConfigComisiones'
 import PanelRendimiento from '../../componentes/cartera/PanelRendimiento'
 import PanelWhatIf from '../../componentes/cartera/PanelWhatIf'
@@ -106,6 +107,11 @@ function PaginaCartera() {
               ＋ Registrar operación
             </button>
           </div>
+
+          <AvisoSplits
+            key={revisionSplits}
+            alCambiar={() => setRevisionSplits((n) => n + 1)}
+          />
 
           {cargando && <p className="cartera-cargando">Cargando…</p>}
 

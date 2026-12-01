@@ -19,10 +19,12 @@ from datetime import datetime, timezone
 from app.config import TICKER_CCL_BASE, TICKER_MEP_BASE, tickers_en_pesos
 from app.repositorios.tasas_dolar import CCL, MEP, OFICIAL, guardar_tasas, obtener_tasas
 from app.repositorios.velas import guardar_velas, obtener_velas
+from app.servicios.adr import ratio_adr
 from app.servicios.descarga import descargar_velas
 from app.servicios.periodos import fin_de_periodo, inicio_periodo
 
-# Cada ADR de GGAL en NYSE representa 10 acciones locales
+# Cada ADR de GGAL en NYSE representa 10 acciones locales (el ratio de hoy sale
+# de `servicios.adr`, que lo corrige si hay un split)
 ACCIONES_POR_ADR = 10
 
 TICKER_CCL = "DOLARCCL"
@@ -78,16 +80,18 @@ def calcular_tasas_diarias(
     return sorted(tasas, key=lambda t: t["fecha"])
 
 
-def calcular_ccl_diario(velas_ars: list[dict], velas_adr: list[dict]) -> list[dict]:
+def calcular_ccl_diario(
+    velas_ars: list[dict], velas_adr: list[dict], acciones: float = ACCIONES_POR_ADR
+) -> list[dict]:
     """Tasas CCL desde GGAL (ARS) y su ADR en NYSE (USD)."""
-    return calcular_tasas_diarias(velas_ars, velas_adr, CCL, ACCIONES_POR_ADR)
+    return calcular_tasas_diarias(velas_ars, velas_adr, CCL, acciones)
 
 
 def sincronizar_ccl(conexion: sqlite3.Connection) -> int:
     """Recalcula la serie CCL desde las velas diarias guardadas. Devuelve cuántas."""
     velas_ars = obtener_velas(conexion, "GGAL", "D")
     velas_adr = obtener_velas(conexion, TICKER_CCL_BASE, "D")
-    tasas = calcular_ccl_diario(velas_ars, velas_adr)
+    tasas = calcular_ccl_diario(velas_ars, velas_adr, ratio_adr(conexion, "GGAL"))
     return guardar_tasas(conexion, tasas) if tasas else 0
 
 
@@ -226,7 +230,6 @@ def precio_para_vista(
     Con ADR el gráfico en USD muestra el precio del certificado, que vale
     `ratio` acciones locales: por eso la marca se multiplica por el ratio.
     """
-    from app.config import ADR
     from app.repositorios.tasas_dolar import obtener_tasa_en_fecha
 
     if moneda != "USD":
@@ -234,8 +237,7 @@ def precio_para_vista(
     tasa = obtener_tasa_en_fecha(conexion, fecha, CCL)
     if not tasa:
         return None
-    ratio = ADR[ticker][1] if ticker in ADR else 1
-    return precio_ars * ratio / tasa
+    return precio_ars * (ratio_adr(conexion, ticker) or 1) / tasa
 
 
 def serie_de_vista(ticker: str, moneda: str) -> str:

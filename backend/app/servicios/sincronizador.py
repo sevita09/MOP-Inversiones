@@ -19,6 +19,7 @@ from app.db import obtener_conexion
 from app.servicios.descarga import descargar_velas, en_paralelo
 from app.servicios.periodos import fin_de_periodo, inicio_periodo
 from app.servicios.programador import INTERVALO_RUEDA, en_rueda
+from app.servicios.splits import registrar_split, rehacer_pendientes, splits_de
 
 # Un solo sync a la vez: SQLite no banca escrituras concurrentes y
 # el arranque y el endpoint manual pueden dispararlo al mismo tiempo
@@ -318,6 +319,7 @@ def sincronizar_todo(
         "velas_guardadas": 0,
         "pares_sincronizados": 0,
         "velas_refrescadas": 0,
+        "splits": [],
         "errores": [],
     }
     if pares is None:
@@ -355,9 +357,21 @@ def sincronizar_todo(
             if guardadas:
                 resumen["velas_guardadas"] += guardadas
                 resumen["pares_sincronizados"] += 1
+        # Las diarias traen la marca del split: la historia se rehace al final
+        diarias = descargas.get("D")
+        if isinstance(diarias, list):
+            for fecha, ratio in splits_de(diarias):
+                if registrar_split(conexion, ticker, fecha, ratio):
+                    resumen["splits"].append(f"{ticker} {fecha} {ratio:g}")
         resumen["velas_refrescadas"] += refrescar_velas_en_curso(conexion, ticker)
         if avance:
             avance.terminar()
+
+    rehechos, errores = rehacer_pendientes(
+        conexion, {ticker: simbolo for ticker, simbolo, _ in pares}, ahora
+    )
+    resumen["historias_rehechas"] = rehechos
+    resumen["errores"] += errores
     return resumen
 
 
@@ -398,6 +412,7 @@ def pasos_posteriores(conexion: sqlite3.Connection) -> list[Paso]:
     from app.servicios.inflacion import generar_retornos, sincronizar_inflacion
     from app.servicios.reparador import reparar_todo, tickers_a_reparar
     from app.servicios.retornos import recalcular_todo
+    from app.servicios.splits import revisar_splits_que_pasaron, splits_revisados
 
     def reparar(conexion, al_terminar):
         return reparar_todo(conexion, al_terminar_ticker=al_terminar)
@@ -405,7 +420,17 @@ def pasos_posteriores(conexion: sqlite3.Connection) -> list[Paso]:
     def recalcular(conexion):
         return recalcular_todo(conexion)["guardados"]
 
-    return [
+    pasos = []
+    if not splits_revisados(conexion):
+        # Una sola vez: los splits de antes de que el sync los detectara solo
+        pares = pares_a_sincronizar(conexion)
+
+        def revisar(conexion, al_terminar):
+            return revisar_splits_que_pasaron(conexion, pares, al_terminar)
+
+        pasos.append(Paso("Splits que ya pasaron", "splits_pasados", revisar, len(pares)))
+
+    return pasos + [
         Paso("Reparación de huecos", "reparacion", reparar, len(tickers_a_reparar())),
         Paso("Dólar CCL", "ccl", sincronizar_ccl),
         Paso("Velas del CCL", None, generar_velas_ccl),
