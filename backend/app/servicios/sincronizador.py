@@ -4,6 +4,7 @@ import sqlite3
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import partial
 from typing import Callable, Optional
 
 from app.config import TEMPORALIDADES, todos_los_tickers
@@ -15,7 +16,7 @@ from app.repositorios.velas import (
     obtener_velas,
 )
 from app.db import obtener_conexion
-from app.servicios.descarga import descargar_velas
+from app.servicios.descarga import descargar_velas, en_paralelo
 from app.servicios.periodos import fin_de_periodo
 from app.servicios.programador import INTERVALO_RUEDA, en_rueda
 
@@ -75,16 +76,57 @@ def sincronizar_ticker(
     `forzar` descarga H y D aunque estén vigentes (botón Actualizar).
     """
     ahora = ahora or datetime.now(timezone.utc)
-    forzada = forzar and temporalidad in TEMPORALIDADES_FORZABLES
-    ultima_sync = obtener_ultima_sync(conexion, ticker, temporalidad)
-    if not forzada and not esta_vencido(ultima_sync, temporalidad, ahora):
+    if not hay_que_bajar(conexion, ticker, temporalidad, ahora, forzar):
         return 0
-
     desde = obtener_ultimo_ts(conexion, ticker, temporalidad)
     velas = descargar_velas(ticker, temporalidad, desde=desde, simbolo=simbolo)
+    return guardar_descarga(conexion, ticker, temporalidad, velas, ahora)
+
+
+def hay_que_bajar(
+    conexion: sqlite3.Connection,
+    ticker: str,
+    temporalidad: str,
+    ahora: datetime,
+    forzar: bool = False,
+) -> bool:
+    """Si este papel en esta temporalidad está vencido (o forzado) y hay que pedírselo a Yahoo."""
+    if forzar and temporalidad in TEMPORALIDADES_FORZABLES:
+        return True
+    return esta_vencido(obtener_ultima_sync(conexion, ticker, temporalidad), temporalidad, ahora)
+
+
+def guardar_descarga(
+    conexion: sqlite3.Connection,
+    ticker: str,
+    temporalidad: str,
+    velas: list,
+    ahora: datetime,
+) -> int:
+    """Guarda lo que bajó y deja registrado el sync. Devuelve las velas guardadas."""
     guardadas = guardar_velas(conexion, velas) if velas else 0
     registrar_sync(conexion, ticker, temporalidad, ahora.isoformat())
     return guardadas
+
+
+def bajar_papel(
+    ticker: str, simbolo: Optional[str], pedidos: dict, fallas: Optional[dict] = None
+) -> dict:
+    """Baja de Yahoo las temporalidades pedidas de un papel ({temporalidad: desde}).
+
+    Corre en un hilo de `en_paralelo`: habla solo con Yahoo, nunca con la base.
+    Devuelve {temporalidad: velas}, o la excepción en la que falló esa. `fallas`
+    son las que ya fallaron al prepararlas: pasan tal cual.
+    """
+    descargas = dict(fallas or {})
+    for temporalidad, desde in pedidos.items():
+        try:
+            descargas[temporalidad] = descargar_velas(
+                ticker, temporalidad, desde=desde, simbolo=simbolo
+            )
+        except Exception as error:
+            descargas[temporalidad] = error
+    return descargas
 
 
 def refrescar_velas_en_curso(conexion: sqlite3.Connection, ticker: str) -> int:
@@ -248,7 +290,11 @@ def sincronizar_todo(
     Con `forzar` (botón Actualizar) baja H y D de todos aunque estén vigentes.
     `pares` es el orden ya armado (`pares_a_sincronizar`); `avance` cuenta cada
     papel terminado.
+
+    Las descargas van en paralelo (`en_paralelo`); lo que toca la base (qué
+    pedir, guardar, contar) sigue en este hilo, papel por papel y en orden.
     """
+    ahora = ahora or datetime.now(timezone.utc)
     resumen = {
         "velas_guardadas": 0,
         "pares_sincronizados": 0,
@@ -257,14 +303,33 @@ def sincronizar_todo(
     }
     if pares is None:
         pares = pares_a_sincronizar(conexion)
-    for ticker, simbolo, etapa in pares:
+
+    def tareas():
+        for ticker, simbolo, _ in pares:
+            pedidos, fallas = {}, {}
+            for temporalidad in TEMPORALIDADES:
+                try:
+                    if hay_que_bajar(conexion, ticker, temporalidad, ahora, forzar):
+                        pedidos[temporalidad] = obtener_ultimo_ts(conexion, ticker, temporalidad)
+                except Exception as error:
+                    fallas[temporalidad] = error
+            yield partial(bajar_papel, ticker, simbolo, pedidos, fallas)
+
+    for (ticker, _, etapa), descargas in zip(pares, en_paralelo(tareas())):
         if avance:
             avance.empezar(etapa)
+        if isinstance(descargas, Exception):  # no debería: bajar_papel ataja cada una
+            resumen["errores"].append(f"{ticker}: {descargas}")
+            descargas = {}
         for temporalidad in TEMPORALIDADES:
+            velas = descargas.get(temporalidad)
+            if velas is None:
+                continue  # vigente: no se pidió
+            if isinstance(velas, Exception):
+                resumen["errores"].append(f"{ticker}/{temporalidad}: {velas}")
+                continue
             try:
-                guardadas = sincronizar_ticker(
-                    conexion, ticker, temporalidad, ahora, simbolo, forzar
-                )
+                guardadas = guardar_descarga(conexion, ticker, temporalidad, velas, ahora)
             except Exception as error:
                 resumen["errores"].append(f"{ticker}/{temporalidad}: {error}")
                 continue
