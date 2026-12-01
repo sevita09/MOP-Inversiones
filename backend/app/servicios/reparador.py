@@ -9,6 +9,7 @@ Pipeline (se completa a lo largo de la feature):
 from __future__ import annotations
 
 import sqlite3
+from typing import Callable, Optional
 
 from app.config import TEMPORALIDADES, tickers_de_la_rueda_local, todos_los_tickers
 from app.repositorios.velas import (
@@ -153,8 +154,18 @@ def crear_placeholders(
     return len(placeholders)
 
 
-def reparar_todo(conexion: sqlite3.Connection) -> dict:
-    """Corre el pipeline completo de reparación sobre todos los tickers."""
+def tickers_a_reparar() -> list:
+    """Los papeles que recorre la reparación (el sync los cuenta de acá)."""
+    return todos_los_tickers()
+
+
+def reparar_todo(
+    conexion: sqlite3.Connection, al_terminar_ticker: Optional[Callable[[], None]] = None
+) -> dict:
+    """Corre el pipeline completo de reparación sobre todos los tickers.
+
+    `al_terminar_ticker` se llama con cada papel terminado (el avance del sync).
+    """
     resumen = {
         "corruptas_marcadas": marcar_corruptas(conexion),
         "placeholders_creados": 0,
@@ -162,7 +173,7 @@ def reparar_todo(conexion: sqlite3.Connection) -> dict:
         "interpoladas": 0,
         "errores": [],
     }
-    for ticker in todos_los_tickers():
+    for ticker in tickers_a_reparar():
         for temporalidad in TEMPORALIDADES:
             try:
                 resumen["placeholders_creados"] += crear_placeholders(conexion, ticker, temporalidad)
@@ -170,4 +181,6 @@ def reparar_todo(conexion: sqlite3.Connection) -> dict:
                 resumen["interpoladas"] += interpolar_faltantes(conexion, ticker, temporalidad)
             except Exception as error:
                 resumen["errores"].append(f"{ticker}/{temporalidad}: {error}")
+        if al_terminar_ticker:
+            al_terminar_ticker()
     return resumen

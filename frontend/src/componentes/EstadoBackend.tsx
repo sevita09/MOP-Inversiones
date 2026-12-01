@@ -17,7 +17,7 @@ function formatearMomento(iso: string): string {
 function EstadoBackend() {
   const conexion = usarEstadoBackend()
   const { version } = usarVersion()
-  const { enCurso, ultimaSync } = usarEstadoSync()
+  const { enCurso, ultimaSync, porcentaje, etapa } = usarEstadoSync()
   const [pidiendo, setPidiendo] = useState(false)
 
   const actualizar = () => {
@@ -42,23 +42,29 @@ function EstadoBackend() {
     <span className={`estado-backend estado-${conexion}`}>
       {version && <span className="version-app">v{version}</span>}
       <span className="punto" title={conexion === 'conectado' ? 'Backend conectado' : 'Verificando…'} />
-      {enCurso ? (
-        <span className="ultima-sync">sincronizando…</span>
-      ) : (
-        ultimaSync && (
-          <span className="ultima-sync" title="Última actualización de datos">
-            Últ. act.: {formatearMomento(ultimaSync)}
-          </span>
-        )
+      {!enCurso && ultimaSync && (
+        <span className="ultima-sync" title="Última actualización de datos">
+          Últ. act.: {formatearMomento(ultimaSync)}
+        </span>
       )}
       <button
         className={`boton-actualizar${enCurso ? ' girando' : ''}`}
         onClick={actualizar}
         disabled={enCurso || pidiendo}
-        title="Bajar los precios de todos los papeles y buscar una versión nueva"
+        title={
+          enCurso
+            ? `Actualizando${etapa ? `: ${etapa}` : '…'}`
+            : 'Bajar los precios de todos los papeles y buscar una versión nueva'
+        }
       >
         <span className="icono-actualizar" aria-hidden="true">↻</span>
-        Actualizar
+        {enCurso ? (
+          <>
+            Actualizando <span className="porcentaje-actualizar">{porcentaje}%</span>
+          </>
+        ) : (
+          'Actualizar'
+        )}
       </button>
     </span>
   )

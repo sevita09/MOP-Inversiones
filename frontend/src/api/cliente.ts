@@ -85,8 +85,21 @@ export function obtenerVersion(): Promise<{ version: string; canal: string }> {
   return obtenerJson<{ version: string; canal: string }>('/api/version')
 }
 
-export function obtenerEstadoSync(): Promise<{ en_curso: boolean; ultima_sync: string | null }> {
-  return obtenerJson<{ en_curso: boolean; ultima_sync: string | null }>('/api/sync')
+/** Avance del sync en curso: papeles bajados y pasos corridos sobre el total. */
+export interface ProgresoSync {
+  hechos: number
+  total: number
+  etapa: string | null
+}
+
+export interface EstadoSyncApi {
+  en_curso: boolean
+  progreso: ProgresoSync | null // null sin sync o mientras arranca
+  ultima_sync: string | null
+}
+
+export function obtenerEstadoSync(): Promise<EstadoSyncApi> {
+  return obtenerJson<EstadoSyncApi>('/api/sync')
 }
 
 /** `forzar` baja H y D aunque estén vigentes (botón Actualizar). */

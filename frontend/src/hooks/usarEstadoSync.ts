@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { lanzarSync, obtenerEstadoSync } from '../api/cliente'
+import { lanzarSync, obtenerEstadoSync, type ProgresoSync } from '../api/cliente'
 
 // Se dispara cuando el backend terminó una sincronización nueva: los hooks de
 // datos (velas, precios, indicadores) lo escuchan y se refrescan solos.
@@ -10,8 +10,8 @@ export const EVENTO_DATOS = 'mop:datos-actualizados'
 // esperar su próximo turno.
 export const EVENTO_ACTUALIZAR = 'mop:actualizar-ahora'
 
-const DIEZ_SEG = 10 * 1000
-const TREINTA_SEG = 30 * 1000
+// Con un sync en curso se mira cada segundo: el botón muestra el porcentaje
+const UN_SEG = 1000
 const QUINCE_MIN = 15 * 60 * 1000
 const UNA_HORA = 60 * 60 * 1000
 
@@ -40,16 +40,28 @@ export async function actualizarAhora(): Promise<void> {
   window.dispatchEvent(new Event(EVENTO_ACTUALIZAR))
 }
 
+/** Porcentaje entero hacia abajo: el 100% aparece recién con todo hecho. */
+export function porcentajeDe(progreso: ProgresoSync | null): number {
+  if (!progreso || progreso.total <= 0) return 0
+  return Math.floor((progreso.hechos * 100) / progreso.total)
+}
+
 export interface EstadoSync {
   enCurso: boolean
   ultimaSync: string | null
+  porcentaje: number // del sync en curso; 0 sin sync
+  etapa: string | null // qué grupo de papeles o qué paso está corriendo
 }
 
-/** Consulta el estado del sync (15 min en rueda, 1 h fuera) y avisa cuando hay datos nuevos. */
+const EN_REPOSO: EstadoSync = { enCurso: false, ultimaSync: null, porcentaje: 0, etapa: null }
+
+/** Consulta el estado del sync (15 min en rueda, 1 h fuera; cada segundo mientras
+ *  corre) y avisa cuando hay datos nuevos. */
 export function usarEstadoSync(): EstadoSync {
-  const [estado, setEstado] = useState<EstadoSync>({ enCurso: false, ultimaSync: null })
+  const [estado, setEstado] = useState<EstadoSync>(EN_REPOSO)
   const previa = useRef<string | null>(null)
   const enCursoRef = useRef(false)
+  const etapaPrevia = useRef<string | null>(null)
 
   useEffect(() => {
     let activo = true
@@ -61,34 +73,50 @@ export function usarEstadoSync(): EstadoSync {
     const consultar = () => {
       const esta = ++ronda
       obtenerEstadoSync()
-        .then(({ en_curso, ultima_sync }) => {
+        .then(({ en_curso, progreso, ultima_sync }) => {
           if (!activo || esta !== ronda) return
-          enCursoRef.current = en_curso
-          setEstado({ enCurso: en_curso, ultimaSync: ultima_sync })
-          if (previa.current !== null && ultima_sync && ultima_sync !== previa.current) {
+          const etapa = en_curso ? (progreso?.etapa ?? null) : null
+          // Datos nuevos: cuando el sync pasa de etapa (lo seguido va primero y
+          // se ve enseguida), cuando termina, o si corrió uno entre dos consultas.
+          // Mirando cada segundo, avisar con cada cambio de la última sync
+          // refrescaría la app entera sin parar
+          const pasoDeEtapa =
+            etapa !== null && etapaPrevia.current !== null && etapa !== etapaPrevia.current
+          const termino = !en_curso && enCursoRef.current
+          const corrioEntreConsultas =
+            !en_curso &&
+            previa.current !== null &&
+            ultima_sync !== null &&
+            ultima_sync !== previa.current
+          if (pasoDeEtapa || termino || corrioEntreConsultas) {
             window.dispatchEvent(new Event(EVENTO_DATOS))
           }
-          previa.current = ultima_sync
-          // Con un sync en curso, mirar seguido hasta verlo terminar;
+          enCursoRef.current = en_curso
+          etapaPrevia.current = etapa
+          if (!en_curso) previa.current = ultima_sync
+          setEstado({
+            enCurso: en_curso,
+            ultimaSync: ultima_sync,
+            porcentaje: en_curso ? porcentajeDe(progreso) : 0,
+            etapa,
+          })
+          // Con un sync en curso, mirar cada segundo hasta verlo terminar;
           // en reposo rige la cadencia de la rueda
-          timer = setTimeout(consultar, en_curso ? DIEZ_SEG : proximoIntervaloMs())
+          timer = setTimeout(consultar, en_curso ? UN_SEG : proximoIntervaloMs())
         })
         .catch(() => {
           if (!activo || esta !== ronda) return
           // La consulta puede fallar justo durante un sync (SQLite escribiendo):
           // si estábamos esperando que termine, reintentar enseguida — si no,
-          // el cartel "sincronizando…" queda congelado hasta el próximo ciclo
-          timer = setTimeout(
-            consultar,
-            enCursoRef.current ? TREINTA_SEG : proximoIntervaloMs(),
-          )
+          // el porcentaje del botón queda congelado
+          timer = setTimeout(consultar, enCursoRef.current ? UN_SEG : proximoIntervaloMs())
         })
     }
 
     const alActualizar = () => {
-      // El sync ya está lanzado: mostrarlo enseguida y mirar cada 10 s hasta que termine
+      // El sync ya está lanzado: mostrarlo enseguida (en 0%) y mirar cada segundo
       enCursoRef.current = true
-      setEstado((previo) => ({ ...previo, enCurso: true }))
+      setEstado((previo) => ({ ...previo, enCurso: true, porcentaje: 0, etapa: null }))
       clearTimeout(timer)
       consultar()
     }

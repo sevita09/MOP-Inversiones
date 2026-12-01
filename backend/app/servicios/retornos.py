@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
-from typing import Optional
+from typing import Callable, Optional
 
 from app.config import TEMPORALIDADES_BOTS
 from app.repositorios import configuracion as repo_config
@@ -117,19 +117,29 @@ def _vela_previa(
     return fila["ts"] if fila else None
 
 
-def recalcular_todo(conexion: sqlite3.Connection, completo: bool = False) -> dict:
+def tickers_a_recalcular(conexion: sqlite3.Connection) -> list:
+    """Los papeles que recorre el recálculo (el sync los cuenta de acá)."""
+    return sorted(universo_completo(conexion))
+
+
+def recalcular_todo(
+    conexion: sqlite3.Connection,
+    completo: bool = False,
+    al_terminar_ticker: Optional[Callable[[], None]] = None,
+) -> dict:
     """Actualiza los retornos de todo el universo tras un sync.
 
     Es incremental por diseño: el sync corre cada 15 minutos y rehacer diez años
     de historia cada vez sería tirar trabajo a la basura. La excepción es la
     primera corrida después de una versión que cambió el cálculo (o arregló sus
     datos): si la base tiene una `VERSION_RETORNOS` vieja, se rehace todo una vez.
+    `al_terminar_ticker` se llama con cada papel terminado (el avance del sync).
     """
     version = repo_config.leer_numero(conexion, CLAVE_VERSION, 1)
     completo = completo or version < VERSION_RETORNOS
     guardados = 0
     errores = []
-    for ticker in sorted(universo_completo(conexion)):
+    for ticker in tickers_a_recalcular(conexion):
         for temporalidad in TEMPORALIDADES:
             for moneda in MONEDAS:
                 try:
@@ -141,6 +151,8 @@ def recalcular_todo(conexion: sqlite3.Connection, completo: bool = False) -> dic
                     # otras series del papel siguen en la transacción
                     errores.append(f"{ticker}/{temporalidad}/{moneda}: {error}")
         conexion.commit()  # un commit por papel, no uno por serie
+        if al_terminar_ticker:
+            al_terminar_ticker()
     if version < VERSION_RETORNOS:
         repo_config.guardar(conexion, CLAVE_VERSION, VERSION_RETORNOS)
     return {"guardados": guardados, "errores": errores, "completo": completo}

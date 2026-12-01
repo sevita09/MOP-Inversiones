@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Callable, Optional
 
 from app.config import TEMPORALIDADES, todos_los_tickers
 from app.repositorios.registro_sync import obtener_ultima_sync, registrar_sync
@@ -128,12 +129,125 @@ def refrescar_velas_en_curso(conexion: sqlite3.Connection, ticker: str) -> int:
     return refrescadas
 
 
+ETAPA_SEGUIDOS = "Favoritos y carteras"
+ETAPA_PANEL_LIDER = "Panel líder"
+ETAPA_PANEL_GENERAL = "Panel general"
+ETAPA_RESTO = "Índices, cripto y dólar"
+ETAPA_CEDEARS = "CEDEARs"
+
+
+def tickers_seguidos(conexion: sqlite3.Connection) -> list[str]:
+    """Lo que el usuario mira: favoritos (estrella), cartera y categorías propias."""
+    from app.repositorios import categorias
+    from app.repositorios.transacciones import tickers_operados
+
+    seguidos = categorias.listar_favoritos(conexion) + tickers_operados(conexion)
+    for categoria in categorias.listar(conexion):
+        seguidos += categoria["tickers"]
+    return seguidos
+
+
+def pares_a_sincronizar(
+    conexion: sqlite3.Connection,
+) -> list[tuple[str, Optional[str], str]]:
+    """Qué bajar y en qué orden, como (ticker, símbolo de Yahoo, etapa).
+
+    Sale de la base en cada sync, así que incluye los tickers que agregó el
+    usuario (cada uno en el panel que eligió). Primero va lo que el usuario
+    sigue, después el panel líder, el panel general, índices/cripto/dólar y, por
+    último, los CEDEARs. Un papel con ADR arrastra su serie en dólares
+    (`GGAL.ADR`) justo detrás: es la que lo muestra en USD.
+    """
+    from app.config import ADR, CEDEARS, PANEL_GENERAL, PANEL_LIDER, SUFIJO_ADR
+    from app.repositorios.tickers_extra import listar as listar_extras
+
+    extras = listar_extras(conexion)
+    simbolos = {e["ticker"]: e["simbolo_yf"] for e in extras}
+    por_grupo: dict[str, list[str]] = {}
+    for extra in extras:
+        por_grupo.setdefault(extra["grupo"], []).append(extra["ticker"])
+    universo = todos_los_tickers() + list(simbolos)
+
+    explicitas = [
+        (ETAPA_SEGUIDOS, tickers_seguidos(conexion)),
+        (ETAPA_PANEL_LIDER, PANEL_LIDER + por_grupo.get("panel_lider", [])),
+        (ETAPA_PANEL_GENERAL, PANEL_GENERAL + por_grupo.get("panel_general", [])),
+    ]
+    cedears = CEDEARS + por_grupo.get("cedears", [])
+    ya_ubicados = {t for _, tickers in explicitas for t in tickers} | set(cedears)
+    # Lo que no cae en ningún panel (MERVAL, bases del CCL y del MEP, cripto,
+    # índices y dólares agregados) va antes de los CEDEARs: nada queda afuera
+    resto = [t for t in universo if t not in ya_ubicados]
+    etapas = explicitas + [(ETAPA_RESTO, resto), (ETAPA_CEDEARS, cedears)]
+
+    dentro = set(universo)
+    vistos: set[str] = set()
+    pares = []
+    for etapa, tickers in etapas:
+        for ticker in tickers:
+            # Un favorito que ya no existe (o un dólar sintético) no se baja
+            if ticker in vistos or ticker not in dentro:
+                continue
+            vistos.add(ticker)
+            pares.append((ticker, simbolos.get(ticker), etapa))
+            if ticker in ADR:  # simbolo_yahoo resuelve el símbolo del ADR
+                pares.append((f"{ticker}{SUFIJO_ADR}", None, etapa))
+    return pares
+
+
+_progreso: Optional[dict] = None
+
+
+class Avance:
+    """Cuenta el sync: suma uno cada papel bajado, cada papel que recorre un paso
+    posterior (reparación, retornos) y cada uno de los demás pasos."""
+
+    def __init__(self, total: int):
+        self.total = total
+        self.hechos = 0
+        self.etapa: Optional[str] = None
+        self._publicar()
+
+    def empezar(self, etapa: str) -> None:
+        self.etapa = etapa
+        self._publicar()
+
+    def terminar(self) -> None:
+        self.hechos += 1
+        self._publicar()
+
+    def llegar_a(self, hechos: int) -> None:
+        self.hechos = hechos
+        self._publicar()
+
+    def _publicar(self) -> None:
+        global _progreso
+        # Un dict nuevo por cambio: el endpoint, desde otro thread, lee uno entero.
+        # Tope en el total: un papel agregado a mitad de un paso no pasa del 100%
+        _progreso = {
+            "hechos": min(self.hechos, self.total),
+            "total": self.total,
+            "etapa": self.etapa,
+        }
+
+
+def progreso_sync() -> Optional[dict]:
+    """Avance del sync en curso ({hechos, total, etapa}); None si no hay ninguno."""
+    return _progreso if hay_sync_en_curso() else None
+
+
 def sincronizar_todo(
-    conexion: sqlite3.Connection, ahora: Optional[datetime] = None, forzar: bool = False
+    conexion: sqlite3.Connection,
+    ahora: Optional[datetime] = None,
+    forzar: bool = False,
+    pares: Optional[list] = None,
+    avance: Optional[Avance] = None,
 ) -> dict:
     """Recorre todos los tickers y temporalidades. Devuelve el resumen del sync.
 
     Con `forzar` (botón Actualizar) baja H y D de todos aunque estén vigentes.
+    `pares` es el orden ya armado (`pares_a_sincronizar`); `avance` cuenta cada
+    papel terminado.
     """
     resumen = {
         "velas_guardadas": 0,
@@ -141,14 +255,11 @@ def sincronizar_todo(
         "velas_refrescadas": 0,
         "errores": [],
     }
-    # Universo fijo de config + series ADR + tickers agregados por el usuario
-    from app.config import ADR, SUFIJO_ADR
-    from app.repositorios.tickers_extra import listar as listar_extras
-
-    pares = [(t, None) for t in todos_los_tickers()]
-    pares += [(f"{byma}{SUFIJO_ADR}", None) for byma in ADR]  # simbolo_yahoo lo resuelve
-    pares += [(e["ticker"], e["simbolo_yf"]) for e in listar_extras(conexion)]
-    for ticker, simbolo in pares:
+    if pares is None:
+        pares = pares_a_sincronizar(conexion)
+    for ticker, simbolo, etapa in pares:
+        if avance:
+            avance.empezar(etapa)
         for temporalidad in TEMPORALIDADES:
             try:
                 guardadas = sincronizar_ticker(
@@ -161,6 +272,89 @@ def sincronizar_todo(
                 resumen["velas_guardadas"] += guardadas
                 resumen["pares_sincronizados"] += 1
         resumen["velas_refrescadas"] += refrescar_velas_en_curso(conexion, ticker)
+        if avance:
+            avance.terminar()
+    return resumen
+
+
+@dataclass
+class Paso:
+    """Un paso posterior a la descarga de velas.
+
+    Con `papeles`, el paso recorre esa cantidad de papeles: `correr` recibe
+    además con qué avisar cada uno terminado y suma uno por papel. Sin
+    `papeles`, `correr` recibe solo la conexión y el paso suma uno.
+    """
+
+    etapa: str
+    clave: Optional[str]  # dónde deja su resultado en el resumen (None: en ningún lado)
+    correr: Callable
+    papeles: int = 0
+
+    @property
+    def unidades(self) -> int:
+        return self.papeles or 1
+
+
+def pasos_posteriores(conexion: sqlite3.Connection) -> list[Paso]:
+    """Lo que corre después de bajar las velas, en orden.
+
+    El orden importa: el dólar sale de las velas ya reparadas y los retornos de
+    las velas ya convertidas (ahí se pasa cada papel a dólares).
+    """
+    # Imports acá para no acoplar el módulo al reparador ni al dólar en usos directos
+    from app.servicios.bots.senales import evaluar_senales
+    from app.servicios.dolar import (
+        generar_velas_ccl,
+        generar_velas_mep,
+        sincronizar_ccl,
+        sincronizar_dolar_oficial,
+        sincronizar_mep,
+    )
+    from app.servicios.inflacion import generar_retornos, sincronizar_inflacion
+    from app.servicios.reparador import reparar_todo, tickers_a_reparar
+    from app.servicios.retornos import recalcular_todo, tickers_a_recalcular
+
+    def reparar(conexion, al_terminar):
+        return reparar_todo(conexion, al_terminar_ticker=al_terminar)
+
+    def recalcular(conexion, al_terminar):
+        return recalcular_todo(conexion, al_terminar_ticker=al_terminar)["guardados"]
+
+    return [
+        Paso("Reparación de huecos", "reparacion", reparar, len(tickers_a_reparar())),
+        Paso("Dólar CCL", "ccl", sincronizar_ccl),
+        Paso("Velas del CCL", None, generar_velas_ccl),
+        Paso("Dólar MEP", "mep", sincronizar_mep),
+        Paso("Velas del MEP", None, generar_velas_mep),
+        Paso("Inflación", "inflacion", sincronizar_inflacion),
+        Paso("Dólar oficial", "dolar_oficial", sincronizar_dolar_oficial),
+        Paso("Retornos", "retornos", recalcular, len(tickers_a_recalcular(conexion))),
+        # La inflación como serie correlacionable
+        Paso("Retornos de la inflación", None, generar_retornos),
+        # Con los datos al día, los bots activos miran su última barra
+        Paso("Señales de los bots", "senales", evaluar_senales),
+    ]
+
+
+def ejecutar_sync(conexion: sqlite3.Connection, forzar: bool = False) -> dict:
+    """El sync completo: baja las velas en orden de prioridad y corre los pasos
+    que dependen de ellas, publicando el avance exacto (`progreso_sync`)."""
+    pares = pares_a_sincronizar(conexion)
+    pasos = pasos_posteriores(conexion)
+    avance = Avance(len(pares) + sum(paso.unidades for paso in pasos))
+    resumen = sincronizar_todo(conexion, forzar=forzar, pares=pares, avance=avance)
+    for paso in pasos:
+        avance.empezar(paso.etapa)
+        meta = avance.hechos + paso.unidades
+        if paso.papeles:
+            resultado = paso.correr(conexion, avance.terminar)
+        else:
+            resultado = paso.correr(conexion)
+        # El paso queda contado entero aunque cambie la cantidad de papeles en el medio
+        avance.llegar_a(meta)
+        if paso.clave:
+            resumen[paso.clave] = resultado
     return resumen
 
 
@@ -173,46 +367,21 @@ def ultimo_resumen() -> Optional[dict]:
 
 
 def sincronizar_en_background(forzar: bool = False) -> bool:
-    """Lanza sincronizar_todo en un thread aparte.
+    """Lanza el sync completo (`ejecutar_sync`) en un thread aparte.
 
     Devuelve False sin hacer nada si ya hay un sync corriendo.
     """
+    global _progreso
     if not _lock_sync.acquire(blocking=False):
         return False
+    _progreso = None  # que no se vea el 100% del sync anterior
 
     def _correr():
         global _ultimo_resumen
-        # Import acá para no acoplar el módulo al reparador ni al dólar en usos directos
-        from app.servicios.dolar import (
-            generar_velas_ccl,
-            sincronizar_ccl,
-            sincronizar_dolar_oficial,
-            generar_velas_mep,
-            sincronizar_mep,
-        )
-        from app.servicios.inflacion import generar_retornos, sincronizar_inflacion
-        from app.servicios.retornos import recalcular_todo
-        from app.servicios.bots.senales import evaluar_senales
-        from app.servicios.reparador import reparar_todo
-
         try:
             conexion = obtener_conexion()  # cada thread necesita su conexión
             try:
-                resumen = sincronizar_todo(conexion, forzar=forzar)
-                resumen["reparacion"] = reparar_todo(conexion)
-                # El dólar depende de las velas ya sincronizadas y reparadas
-                resumen["ccl"] = sincronizar_ccl(conexion)
-                generar_velas_ccl(conexion)
-                resumen["mep"] = sincronizar_mep(conexion)
-                generar_velas_mep(conexion)
-                resumen["inflacion"] = sincronizar_inflacion(conexion)
-                resumen["dolar_oficial"] = sincronizar_dolar_oficial(conexion)
-                # Los retornos salen de las velas ya convertidas: van al final
-                resumen["retornos"] = recalcular_todo(conexion)["guardados"]
-                generar_retornos(conexion)  # la inflación como serie correlacionable
-                # Con los datos al día, los bots activos miran su última barra
-                resumen["senales"] = evaluar_senales(conexion)
-                _ultimo_resumen = resumen
+                _ultimo_resumen = ejecutar_sync(conexion, forzar=forzar)
             finally:
                 conexion.close()
         finally:

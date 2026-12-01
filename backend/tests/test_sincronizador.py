@@ -4,8 +4,18 @@ from unittest.mock import patch
 import app.servicios.sincronizador as sincronizador
 from app.repositorios.registro_sync import obtener_ultima_sync, registrar_sync
 from app.repositorios.velas import guardar_velas, obtener_ultima_vela, obtener_velas
+from app.repositorios import categorias, transacciones
+from app.repositorios.tickers_extra import agregar as agregar_extra
 from app.servicios.sincronizador import (
+    ETAPA_CEDEARS,
+    ETAPA_PANEL_GENERAL,
+    ETAPA_PANEL_LIDER,
+    ETAPA_RESTO,
+    ETAPA_SEGUIDOS,
+    Paso,
+    ejecutar_sync,
     esta_vencido,
+    pares_a_sincronizar,
     refrescar_velas_en_curso,
     sincronizar_ticker,
     sincronizar_todo,
@@ -164,3 +174,123 @@ def test_sincronizar_todo_forzado_baja_lo_vigente(conexion):
         assert sincronizar_todo(conexion, AHORA)["velas_guardadas"] == 0  # vigente
         assert sincronizar_todo(conexion, AHORA, forzar=True)["velas_guardadas"] == 1
     descarga.assert_called_once()
+
+
+# --- Orden y avance del sync ---
+
+
+def test_primero_lo_seguido_y_por_ultimo_los_cedears(conexion):
+    """Favoritos, cartera y categorías van primero; después líder, general, el
+    resto y los CEDEARs. Cada papel con ADR trae su serie en dólares detrás."""
+    categorias.agregar_favorito(conexion, "KO")
+    categorias.agregar_favorito(conexion, "DOLARCCL")  # sintético: no se baja
+    transacciones.crear(conexion, "YPFD", "compra", "2026-01-05", 10, 100)
+    energia = categorias.crear(conexion, "Energía")["id"]
+    categorias.agregar_ticker(conexion, energia, "ALUA")
+    categorias.agregar_ticker(conexion, energia, "KO")  # repetido: una sola vez
+    agregar_extra(conexion, "NUEVO", "NUEVO.BA", "panel_general")
+    agregar_extra(conexion, "BTC", "BTC-USD", "cripto")
+
+    universo = ["GGAL", "YPFD", "ALUA", "AGRO", "MERVAL", "AAPL", "KO", "GGALD"]
+    with patch.object(sincronizador, "todos_los_tickers", return_value=universo), \
+         patch("app.config.PANEL_LIDER", ["GGAL", "YPFD", "ALUA"]), \
+         patch("app.config.PANEL_GENERAL", ["AGRO"]), \
+         patch("app.config.CEDEARS", ["AAPL", "KO"]), \
+         patch("app.config.ADR", {"GGAL": ("GGAL", 10), "YPFD": ("YPF", 1)}):
+        pares = pares_a_sincronizar(conexion)
+
+    assert pares == [
+        ("KO", None, ETAPA_SEGUIDOS),
+        ("YPFD", None, ETAPA_SEGUIDOS),
+        ("YPFD.ADR", None, ETAPA_SEGUIDOS),
+        ("ALUA", None, ETAPA_SEGUIDOS),
+        ("GGAL", None, ETAPA_PANEL_LIDER),
+        ("GGAL.ADR", None, ETAPA_PANEL_LIDER),
+        ("AGRO", None, ETAPA_PANEL_GENERAL),
+        ("NUEVO", "NUEVO.BA", ETAPA_PANEL_GENERAL),
+        ("MERVAL", None, ETAPA_RESTO),
+        ("GGALD", None, ETAPA_RESTO),
+        ("BTC", "BTC-USD", ETAPA_RESTO),
+        ("AAPL", None, ETAPA_CEDEARS),
+    ]
+
+
+def test_un_ticker_agregado_suma_a_la_cuenta(conexion):
+    with patch.object(sincronizador, "todos_los_tickers", return_value=["GGAL"]), \
+         patch("app.config.ADR", {}):
+        antes = len(pares_a_sincronizar(conexion))
+        agregar_extra(conexion, "SOL", "SOL-USD", "cripto")
+        assert len(pares_a_sincronizar(conexion)) == antes + 1
+
+
+def test_el_avance_cuenta_cada_papel_y_cada_paso(conexion):
+    vistos = []
+
+    def descarga(ticker, temporalidad, desde=None, simbolo=None):
+        vistos.append((ticker, sincronizador._progreso))
+        return []
+
+    def paso(nombre):
+        def correr(conexion):
+            vistos.append((nombre, sincronizador._progreso))
+            return 7
+        return correr
+
+    def por_papel(conexion, al_terminar):
+        """Como la reparación: avisa con cada papel que termina."""
+        for papel in ("p1", "p2", "p3"):
+            vistos.append((papel, sincronizador._progreso))
+            al_terminar()
+        return 3
+
+    pasos = [
+        Paso("Uno", "uno", paso("uno")),
+        Paso("Por papel", "por_papel", por_papel, papeles=3),
+        Paso("Dos", None, paso("dos")),
+    ]
+    with patch.object(sincronizador, "todos_los_tickers", return_value=["GGAL", "AAPL"]), \
+         patch.object(sincronizador, "TEMPORALIDADES", ["D"]), \
+         patch("app.config.ADR", {"GGAL": ("GGAL", 10)}), \
+         patch.object(sincronizador, "descargar_velas", descarga), \
+         patch.object(sincronizador, "pasos_posteriores", return_value=pasos):
+        resumen = ejecutar_sync(conexion)
+
+    # Dos papeles más la serie del ADR, dos pasos sueltos y uno de tres papeles:
+    # cada uno suma 1 de 8
+    assert [(nombre, p["hechos"], p["etapa"]) for nombre, p in vistos] == [
+        ("GGAL", 0, ETAPA_PANEL_LIDER),
+        ("GGAL.ADR", 1, ETAPA_PANEL_LIDER),
+        ("AAPL", 2, ETAPA_CEDEARS),
+        ("uno", 3, "Uno"),
+        ("p1", 4, "Por papel"),
+        ("p2", 5, "Por papel"),
+        ("p3", 6, "Por papel"),
+        ("dos", 7, "Dos"),
+    ]
+    assert {p["total"] for _, p in vistos} == {8}
+    assert sincronizador._progreso["hechos"] == 8
+    assert resumen["uno"] == 7 and resumen["por_papel"] == 3 and "dos" not in resumen
+
+
+def test_un_paso_que_avisa_de_menos_queda_contado_entero(conexion):
+    """Si cambia la cantidad de papeles en el medio, el total igual cierra en 100%."""
+    def avisa_uno(conexion, al_terminar):
+        al_terminar()
+
+    with patch.object(sincronizador, "pares_a_sincronizar", return_value=[]), \
+         patch.object(
+             sincronizador, "pasos_posteriores",
+             return_value=[Paso("Corto", None, avisa_uno, papeles=4)],
+         ):
+        ejecutar_sync(conexion)
+    assert sincronizador._progreso == {"hechos": 4, "total": 4, "etapa": "Corto"}
+
+
+def test_los_pasos_reales_cuentan_sus_papeles(conexion):
+    from app.servicios.reparador import tickers_a_reparar
+    from app.servicios.retornos import tickers_a_recalcular
+
+    unidades = {p.etapa: p.unidades for p in sincronizador.pasos_posteriores(conexion)}
+    assert unidades["Reparación de huecos"] == len(tickers_a_reparar())
+    assert unidades["Retornos"] == len(tickers_a_recalcular(conexion))
+    assert unidades["Dólar CCL"] == 1

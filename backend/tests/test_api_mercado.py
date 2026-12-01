@@ -161,24 +161,30 @@ def test_sync_lanza_y_publica_el_resumen(cliente, conexion):
 
 
 def test_sync_rechaza_si_ya_hay_uno_corriendo(cliente, conexion):
-    def sync_lento(conexion, ahora=None, forzar=False):
+    def sync_lento(conexion, ahora=None, forzar=False, **_):
         time.sleep(0.2)
         return {"velas_guardadas": 0, "pares_sincronizados": 0, "velas_refrescadas": 0, "errores": []}
 
     with patch.object(sincronizador, "sincronizar_todo", sync_lento), \
-         patch.object(sincronizador, "obtener_conexion", return_value=conexion), \
+         patch.object(sincronizador, "obtener_conexion", side_effect=lambda: _conexion_propia()), \
          patch.object(dolar, "descargar_velas", return_value=[]):  # nunca tocar la red
         assert cliente.post("/api/sync").json() == {"estado": "iniciado"}
         assert cliente.post("/api/sync").json() == {"estado": "ya_en_curso"}
         assert cliente.get("/api/sync").json()["en_curso"] is True
+        # El botón muestra el avance: arranca en 0 con el total ya contado
+        progreso, limite = None, time.time() + 1
+        while progreso is None and time.time() < limite:
+            progreso = cliente.get("/api/sync").json()["progreso"]
+        assert progreso["hechos"] == 0 and progreso["total"] > 0
         esperar_fin_de_sync()
+    assert cliente.get("/api/sync").json()["progreso"] is None
 
 
 def test_sync_forzado_llega_al_sincronizador(cliente, conexion):
     """El botón Actualizar pide `forzar`: el sync normal sigue respetando la vigencia."""
     pedidos = []
 
-    def sync_registrado(conexion, ahora=None, forzar=False):
+    def sync_registrado(conexion, ahora=None, forzar=False, **_):
         pedidos.append(forzar)
         return {"velas_guardadas": 0, "pares_sincronizados": 0, "velas_refrescadas": 0, "errores": []}
 
