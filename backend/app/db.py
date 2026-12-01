@@ -124,6 +124,19 @@ CREATE TABLE IF NOT EXISTS splits (
 );
 
 -- Preferencias del usuario (clave/valor). Hoy: tasas de comisión de la cartera.
+-- Splits que informó Yahoo al bajar los datos. La historia del papel se vuelve
+-- a bajar sola (ya ajustada); a la cartera se le propone y lo confirmás vos.
+CREATE TABLE IF NOT EXISTS splits_detectados (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticker    TEXT NOT NULL,
+    fecha     TEXT NOT NULL,                     -- AAAA-MM-DD
+    ratio     REAL NOT NULL,                     -- como en `splits`: papeles nuevos por cada viejo
+    historia  INTEGER NOT NULL DEFAULT 0,        -- 1 cuando ya se volvió a bajar la historia ajustada
+    estado    TEXT NOT NULL DEFAULT 'pendiente', -- en la cartera: pendiente, registrado o descartado
+    detectado TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (ticker, fecha)
+);
+
 CREATE TABLE IF NOT EXISTS configuracion (
     clave TEXT PRIMARY KEY,
     valor TEXT NOT NULL

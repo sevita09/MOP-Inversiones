@@ -1,10 +1,26 @@
 import sqlite3
+from unittest.mock import patch
 
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
 from app.db import ESQUEMA, conexion_api
 from app.main import app
+
+
+@pytest.fixture(autouse=True)
+def sin_red():
+    """Ningún test habla con Yahoo: lo que no simula su descarga recibe una historia vacía.
+
+    El sync en background corre pasos reales (p. ej. revisar los splits que ya
+    pasaron, que pide un año de diarias de cada papel): sin esto, salían a la red.
+    """
+    with patch("yfinance.Ticker") as ticker:
+        ticker.return_value.history.return_value = pd.DataFrame(
+            columns=["Open", "High", "Low", "Close", "Volume"]
+        )
+        yield
 
 
 @pytest.fixture
