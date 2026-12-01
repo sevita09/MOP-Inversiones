@@ -1,3 +1,5 @@
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -141,6 +143,39 @@ def test_sincronizar_todo_acumula_errores_sin_frenar(conexion):
     assert len(obtener_velas(conexion, "YPFD", "D")) == 1
 
 
+def test_las_descargas_van_en_paralelo_y_se_guardan_en_orden(conexion):
+    """Varios pedidos a Yahoo a la vez; la base se toca en el orden de prioridad."""
+    corriendo, maximo = [0], [0]
+    candado = threading.Lock()
+    guardados = []
+    papeles = ["GGAL", "YPFD", "ALUA", "PAMP", "TXAR", "BMA"]
+
+    def descarga(ticker, temporalidad, desde=None, simbolo=None):
+        with candado:
+            corriendo[0] += 1
+            maximo[0] = max(maximo[0], corriendo[0])
+        time.sleep(0.03)
+        with candado:
+            corriendo[0] -= 1
+        return [dict(vela_diaria(LUNES), ticker=ticker)]
+
+    def guardar(conexion, ticker, temporalidad, velas, ahora):
+        guardados.append(ticker)
+        return len(velas)
+
+    with patch.object(sincronizador, "todos_los_tickers", return_value=papeles), \
+         patch.object(sincronizador, "TEMPORALIDADES", ["D"]), \
+         patch("app.config.ADR", {}), \
+         patch.object(sincronizador, "descargar_velas", descarga), \
+         patch.object(sincronizador, "guardar_descarga", guardar):
+        pares = pares_a_sincronizar(conexion)
+        resumen = sincronizar_todo(conexion, AHORA, pares=pares)
+
+    assert maximo[0] > 1
+    assert guardados == [ticker for ticker, _, _ in pares]
+    assert resumen["velas_guardadas"] == len(papeles)
+
+
 # --- Botón Actualizar: sync forzado ---
 
 
@@ -225,10 +260,13 @@ def test_un_ticker_agregado_suma_a_la_cuenta(conexion):
 
 def test_el_avance_cuenta_cada_papel_y_cada_paso(conexion):
     vistos = []
+    guardar_de_verdad = sincronizador.guardar_descarga
 
-    def descarga(ticker, temporalidad, desde=None, simbolo=None):
+    def guardar(conexion, ticker, temporalidad, velas, ahora):
+        # Las descargas corren en paralelo y adelantadas: el avance se mira al
+        # guardar, que va en orden y en el hilo del sync
         vistos.append((ticker, sincronizador._progreso))
-        return []
+        return guardar_de_verdad(conexion, ticker, temporalidad, velas, ahora)
 
     def paso(nombre):
         def correr(conexion):
@@ -251,7 +289,8 @@ def test_el_avance_cuenta_cada_papel_y_cada_paso(conexion):
     with patch.object(sincronizador, "todos_los_tickers", return_value=["GGAL", "AAPL"]), \
          patch.object(sincronizador, "TEMPORALIDADES", ["D"]), \
          patch("app.config.ADR", {"GGAL": ("GGAL", 10)}), \
-         patch.object(sincronizador, "descargar_velas", descarga), \
+         patch.object(sincronizador, "descargar_velas", return_value=[]), \
+         patch.object(sincronizador, "guardar_descarga", guardar), \
          patch.object(sincronizador, "pasos_posteriores", return_value=pasos):
         resumen = ejecutar_sync(conexion)
 

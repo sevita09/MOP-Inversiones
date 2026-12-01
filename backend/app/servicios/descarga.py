@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import math
+import time
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Callable, Iterable, Iterator, Optional, TypeVar, Union
 
 import yfinance as yf
+from yfinance.exceptions import YFRateLimitError
 
 from app.config import (
     ADR,
@@ -26,6 +30,16 @@ YAHOO_OVERRIDE = {
     "DISN": "DIS",     # Disney en la Bolsa argentina es DISN
     "BRKB": "BRK-B",   # Berkshire clase B
 }
+
+# Pedidos a Yahoo al mismo tiempo. Cada uno tarda 0,3-0,5 s esperando la
+# respuesta: de a uno, un Actualizar hacía más de mil seguidos
+DESCARGAS_EN_PARALELO = 10
+
+# Si Yahoo corta por exceso de pedidos, se espera y se reintenta. Todos los
+# hilos chocan con el límite a la vez, así que esperan juntos y el ritmo baja
+ESPERAS_POR_LIMITE = (2, 5, 15)  # segundos
+
+T = TypeVar("T")
 
 
 def simbolo_yahoo(ticker: str) -> str:
@@ -73,8 +87,47 @@ def descargar_velas(
         parametros["start"] = datetime.fromtimestamp(desde, tz=timezone.utc)
         if hasta is not None:
             parametros["end"] = datetime.fromtimestamp(hasta, tz=timezone.utc)
-    historia = yf.Ticker(simbolo or simbolo_yahoo(ticker)).history(**parametros)
+    historia = _pedir_a_yahoo(simbolo or simbolo_yahoo(ticker), parametros)
     return convertir_historia(historia, ticker, temporalidad)
+
+
+def _pedir_a_yahoo(simbolo: str, parametros: dict):
+    """Un pedido de velas a Yahoo, reintentado si corta por exceso de pedidos."""
+    for espera in ESPERAS_POR_LIMITE:
+        try:
+            return yf.Ticker(simbolo).history(**parametros)
+        except YFRateLimitError:
+            time.sleep(espera)
+    return yf.Ticker(simbolo).history(**parametros)  # último intento: si falla, sube
+
+
+def en_paralelo(
+    tareas: Iterable[Callable[[], T]], hilos: int = DESCARGAS_EN_PARALELO
+) -> Iterator[Union[T, Exception]]:
+    """Corre las tareas de a `hilos` a la vez y entrega los resultados en el orden
+    de las tareas (lo primero que se pidió, primero se guarda y se cuenta).
+
+    Las tareas se toman de a una a medida que hay lugar, así que el iterable
+    puede ir preparándolas con la base. Las tareas solo deben hablar con Yahoo:
+    la conexión SQLite se usa nada más que en el hilo que llama. Una tarea que
+    falla entrega su excepción en lugar del resultado y las demás siguen.
+    """
+    with ThreadPoolExecutor(max_workers=hilos) as pool:
+        en_vuelo: deque = deque()
+        for tarea in tareas:
+            en_vuelo.append(pool.submit(tarea))
+            # Las que corren más otras tantas en espera: nunca se adelanta de más
+            if len(en_vuelo) >= 2 * hilos:
+                yield _resultado(en_vuelo.popleft())
+        while en_vuelo:
+            yield _resultado(en_vuelo.popleft())
+
+
+def _resultado(futuro: Future):
+    try:
+        return futuro.result()
+    except Exception as error:
+        return error
 
 
 def convertir_historia(historia, ticker: str, temporalidad: str) -> list[dict]:

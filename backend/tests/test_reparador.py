@@ -1,8 +1,14 @@
+import threading
+import time
 from unittest.mock import patch
+
+import pytest
 
 import app.servicios.reparador as reparador
 from app.repositorios.velas import guardar_velas, obtener_velas
 from app.servicios.reparador import (
+    MAXIMO_INTENTOS,
+    Calendarios,
     crear_placeholders,
     detectar_huecos,
     interpolar_faltantes,
@@ -104,6 +110,25 @@ def test_una_vela_faltante_no_suma_al_calendario(conexion):
     assert 3 * UN_DIA not in detectar_huecos(conexion, "GGAL", "D")
 
 
+def test_el_calendario_del_mercado_da_los_mismos_huecos(conexion):
+    """Armado una vez con el mercado entero, da lo mismo que consultar a los compañeros."""
+    cargar_calendario(conexion, ["YPFD", "PAMP"], [1, 2, 3, 4, 5, 6])
+    guardar_velas(conexion, [vela("GGAL", d * UN_DIA) for d in (2, 4, 5)])
+    guardar_velas(conexion, [vela("AAPL", d * UN_DIA) for d in (1, 2, 7)])  # otro mercado
+    calendario = Calendarios(conexion).de("GGAL", "D")
+    assert detectar_huecos(conexion, "GGAL", "D", calendario) == [3 * UN_DIA]
+    assert detectar_huecos(conexion, "GGAL", "D") == [3 * UN_DIA]
+
+
+def test_el_calendario_se_arma_una_vez_por_mercado_y_temporalidad(conexion):
+    calendarios = Calendarios(conexion)
+    with patch.object(reparador, "obtener_calendario", return_value=[]) as consulta:
+        for ticker in ("GGAL", "YPFD", "PAMP", "AAPL", "KO"):
+            for temporalidad in ("D", "S"):
+                calendarios.de(ticker, temporalidad)
+    assert consulta.call_count == 4  # BYMA y exterior, en D y en S
+
+
 # --- placeholders ---
 
 
@@ -185,6 +210,60 @@ def test_redescarga_ignora_velas_que_no_estaban_faltantes(conexion):
     assert velas[1 * UN_DIA]["cierre"] == 100.0  # la vela sana no se pisa acá
 
 
+AHORA = 2_000_000_000  # mayo de 2033: lejos de los ts chicos de los otros tests
+
+
+def test_redescarga_no_pide_horarias_de_hace_mas_de_730_dias(conexion):
+    """Yahoo no da la horaria más vieja: pedirla en cada sync no recuperaba nada."""
+    vieja, reciente = AHORA - 800 * UN_DIA, AHORA - 10 * UN_DIA
+    guardar_velas(
+        conexion,
+        [dict(faltante("GGAL", ts), temporalidad="H") for ts in (vieja, reciente)],
+    )
+    with patch.object(reparador, "descargar_velas", return_value=[]) as descarga:
+        redescargar_faltantes(conexion, "GGAL", "H", ahora=AHORA)
+    assert descarga.call_args.kwargs["desde"] == reciente
+
+
+def test_una_vela_que_yahoo_no_devuelve_se_pide_hasta_3_veces(conexion):
+    guardar_velas(conexion, [vela("GGAL", 1 * UN_DIA), faltante("GGAL", 2 * UN_DIA)])
+    with patch.object(reparador, "descargar_velas", return_value=[]) as descarga:
+        for _ in range(MAXIMO_INTENTOS + 2):
+            redescargar_faltantes(conexion, "GGAL", "D")
+    assert descarga.call_count == MAXIMO_INTENTOS == 3
+
+
+def test_las_agotadas_no_estiran_el_rango_de_las_nuevas(conexion):
+    guardar_velas(conexion, [faltante("GGAL", 2 * UN_DIA)])
+    with patch.object(reparador, "descargar_velas", return_value=[]):
+        for _ in range(MAXIMO_INTENTOS):
+            redescargar_faltantes(conexion, "GGAL", "D")
+    guardar_velas(conexion, [faltante("GGAL", 40 * UN_DIA)])  # hueco nuevo
+    with patch.object(reparador, "descargar_velas", return_value=[]) as descarga:
+        redescargar_faltantes(conexion, "GGAL", "D")
+    assert descarga.call_args.kwargs["desde"] == 40 * UN_DIA
+
+
+def test_una_vela_recuperada_olvida_sus_intentos(conexion):
+    guardar_velas(conexion, [faltante("GGAL", 2 * UN_DIA)])
+    with patch.object(reparador, "descargar_velas", return_value=[]):
+        redescargar_faltantes(conexion, "GGAL", "D")
+    with patch.object(reparador, "descargar_velas", return_value=[vela("GGAL", 2 * UN_DIA)]):
+        assert redescargar_faltantes(conexion, "GGAL", "D") == 1
+    assert conexion.execute("SELECT COUNT(*) FROM intentos_faltantes").fetchone()[0] == 0
+
+
+def test_un_error_de_red_no_cuenta_como_intento(conexion):
+    guardar_velas(conexion, [faltante("GGAL", 2 * UN_DIA)])
+    with patch.object(reparador, "descargar_velas", side_effect=RuntimeError("sin red")):
+        for _ in range(MAXIMO_INTENTOS):
+            with pytest.raises(RuntimeError):
+                redescargar_faltantes(conexion, "GGAL", "D")
+    with patch.object(reparador, "descargar_velas", return_value=[]) as descarga:
+        redescargar_faltantes(conexion, "GGAL", "D")
+    descarga.assert_called_once()
+
+
 # --- interpolación ---
 
 
@@ -244,6 +323,15 @@ def test_faltantes_consecutivos_no_se_usan_entre_si(conexion):
     velas = obtener_velas(conexion, "GGAL", "D")
     assert velas[1]["cierre"] == 102.0  # (0.4*100 + 0.1*110) / 0.5
     assert velas[2]["cierre"] == 108.0  # (0.1*100 + 0.4*110) / 0.5
+
+
+def test_no_reescribe_las_interpoladas_que_no_cambiaron(conexion):
+    guardar_velas(conexion, [vela("GGAL", 1 * UN_DIA), faltante("GGAL", 2 * UN_DIA), vela("GGAL", 3 * UN_DIA)])
+    assert interpolar_faltantes(conexion, "GGAL", "D") == 1
+    assert interpolar_faltantes(conexion, "GGAL", "D") == 0
+    # Si una vecina cambia, la vuelve a estimar
+    guardar_velas(conexion, [vela("GGAL", 3 * UN_DIA, cierre=200.0)])
+    assert interpolar_faltantes(conexion, "GGAL", "D") == 1
 
 
 def test_sin_vecinas_reales_no_interpola(conexion):
@@ -306,3 +394,32 @@ def test_la_reparacion_avisa_cada_papel_terminado(conexion):
          patch.object(reparador, "descargar_velas", return_value=[]):
         reparador.reparar_todo(conexion, al_terminar_ticker=lambda: avisos.append(1))
     assert len(avisos) == 3
+
+
+def test_la_reparacion_pide_a_yahoo_en_paralelo(conexion):
+    """Los pedidos corren a la vez; lo recuperado se guarda en la base igual."""
+    papeles = ["GGAL", "YPFD", "PAMP", "ALUA", "TXAR"]
+    for papel in papeles:
+        guardar_velas(conexion, [vela(papel, UN_DIA), faltante(papel, 2 * UN_DIA), vela(papel, 3 * UN_DIA)])
+    corriendo, maximo = [0], [0]
+    candado = threading.Lock()
+
+    def descarga(ticker, temporalidad, desde=None, hasta=None):
+        with candado:
+            corriendo[0] += 1
+            maximo[0] = max(maximo[0], corriendo[0])
+        time.sleep(0.03)
+        with candado:
+            corriendo[0] -= 1
+        return [vela(ticker, 2 * UN_DIA, temporalidad=temporalidad)]
+
+    with patch.object(reparador, "todos_los_tickers", return_value=papeles), \
+         patch.object(reparador, "TEMPORALIDADES", ["D"]), \
+         patch.object(reparador, "descargar_velas", descarga):
+        resumen = reparador.reparar_todo(conexion)
+
+    assert maximo[0] > 1
+    assert resumen["recuperadas"] == len(papeles)
+    assert all(
+        v["es_faltante"] == 0 for papel in papeles for v in obtener_velas(conexion, papel, "D")
+    )
