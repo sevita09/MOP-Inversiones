@@ -152,12 +152,34 @@ export function obtenerDibujos(ticker: string): Promise<Dibujo[]> {
   return obtenerJson<Dibujo[]>(`/api/dibujos?ticker=${ticker}`)
 }
 
+/** Error de la API con el motivo que dio el backend, si lo dio en palabras. */
+export class ErrorApi extends Error {
+  readonly estado: number
+  readonly detalle: string | null
+
+  constructor(estado: number, ruta: string, detalle: string | null) {
+    super(`Error ${estado} en ${ruta}`)
+    this.estado = estado
+    this.detalle = detalle
+  }
+}
+
+/** El motivo del rechazo para mostrarlo tal cual ("La venta del…"), o el genérico. */
+export function motivoDelError(error: unknown, generico: string): string {
+  return error instanceof ErrorApi && error.detalle ? error.detalle : generico
+}
+
 async function fetchJson<T>(ruta: string, opciones: RequestInit): Promise<T> {
   const resp = await fetch(`${URL_BASE}${ruta}`, {
     ...opciones,
     headers: { 'Content-Type': 'application/json', ...opciones.headers },
   })
-  if (!resp.ok) throw new Error(`Error ${resp.status} en ${ruta}`)
+  if (!resp.ok) {
+    // Las validaciones de pydantic mandan una lista: solo sirve el texto del router
+    const cuerpo = (await resp.json().catch(() => null)) as { detail?: unknown } | null
+    const detalle = typeof cuerpo?.detail === 'string' ? cuerpo.detail : null
+    throw new ErrorApi(resp.status, ruta, detalle)
+  }
   return resp.json() as Promise<T>
 }
 

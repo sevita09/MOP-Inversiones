@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { crearSplit, eliminarSplit, obtenerSplits } from '../../api/cliente'
+import { crearSplit, eliminarSplit, motivoDelError, obtenerSplits } from '../../api/cliente'
 import type { Split } from '../../api/tipos'
 import InputNumero from '../bots/InputNumero'
 import LogoTicker from '../LogoTicker'
@@ -73,17 +73,20 @@ function PanelSplits({ alCerrar, alCambiar }: Props) {
       cargar()
       alCambiar()
     } catch (error) {
-      const texto = error instanceof Error ? error.message : ''
-      setMensaje(
-        texto.includes('409') ? 'Ya hay un split de ese papel en esa fecha' : 'No se pudo guardar',
-      )
+      setMensaje(motivoDelError(error, 'No se pudo guardar'))
     } finally {
       setGuardando(false)
     }
   }
 
   const borrar = async (id: number) => {
-    await eliminarSplit(id)
+    setMensaje('')
+    try {
+      await eliminarSplit(id)
+    } catch (error) {
+      // Sin el split, una venta de después puede quedar sin papeles
+      return setMensaje(motivoDelError(error, 'No se pudo borrar el split'))
+    }
     cargar()
     alCambiar()
   }

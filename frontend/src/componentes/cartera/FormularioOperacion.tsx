@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  motivoDelError,
   obtenerPapelesEnCartera,
   obtenerPrecioSugerido,
   obtenerTasaVigente,
@@ -178,8 +179,9 @@ function FormularioOperacion({ operacion, alGuardar, alCerrar }: Props) {
         ...(modo === 'monto_final' ? { monto_final: montoFinal! } : { precio: precio! }),
         nota: nota.trim(),
       })
-    } catch {
-      setMensaje('No se pudo guardar la operación')
+    } catch (error) {
+      // El backend explica el rechazo: venta de más, fecha futura…
+      setMensaje(motivoDelError(error, 'No se pudo guardar la operación'))
       setGuardando(false)
     }
   }

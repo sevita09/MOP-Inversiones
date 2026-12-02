@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   descartarSplitPropuesto,
+  motivoDelError,
   obtenerSplitsPropuestos,
   registrarSplitPropuesto,
 } from '../../api/cliente'
@@ -31,6 +32,7 @@ function textoRatio(ratio: number): string {
 function AvisoSplits({ alCambiar }: Props) {
   const [propuestos, setPropuestos] = useState<SplitPropuesto[]>([])
   const [ocupado, setOcupado] = useState<number | null>(null)
+  const [rechazo, setRechazo] = useState<{ id: number; texto: string } | null>(null)
 
   const cargar = () => {
     obtenerSplitsPropuestos()
@@ -42,6 +44,7 @@ function AvisoSplits({ alCambiar }: Props) {
 
   const resolver = async (id: number, accion: 'registrar' | 'descartar') => {
     setOcupado(id)
+    setRechazo(null)
     try {
       if (accion === 'registrar') {
         await registrarSplitPropuesto(id)
@@ -49,6 +52,9 @@ function AvisoSplits({ alCambiar }: Props) {
       } else {
         await descartarSplitPropuesto(id)
       }
+    } catch (error) {
+      // Un split inverso puede dejar sin papeles a una venta de después
+      setRechazo({ id, texto: motivoDelError(error, 'No se pudo resolver el split') })
     } finally {
       setOcupado(null)
       cargar()
@@ -66,6 +72,9 @@ function AvisoSplits({ alCambiar }: Props) {
             Yahoo informó un split <strong>{textoRatio(propuesto.ratio)}</strong> de{' '}
             <strong>{propuesto.ticker}</strong> el {fecha(propuesto.fecha)}, y tenés operaciones
             de antes. Registrarlo ajusta su cantidad y su precio sin cambiar el costo.
+            {rechazo?.id === propuesto.id && (
+              <span className="rechazo-aviso-split">{rechazo.texto}</span>
+            )}
           </span>
           <button
             type="button"

@@ -20,16 +20,44 @@ from app.repositorios import transacciones as repo
 from app.repositorios.tasas_dolar import obtener_tasa_en_fecha
 from app.servicios.cartera import TIPO_DOLAR
 
+# Margen para cantidades con decimales (un split 0,888 deja 88,8 papeles)
+TOLERANCIA = 1e-6
+
 
 def eventos_ordenados(operaciones: list[dict], splits: list[dict]) -> list[dict]:
     """Operaciones y splits mezclados en orden cronológico.
 
     Un split del mismo día que una compra se aplica DESPUÉS (la compra se hizo
     con el precio viejo de esa rueda), de ahí el 1 contra el 0 al desempatar.
+    En el mismo día las compras van antes que las ventas: una compra-venta en el
+    día es válida aunque se haya cargado primero la venta. Como FIFO consume lo
+    más viejo, la compra del día solo se usa si no alcanza con lo de antes.
     """
-    eventos = [{**o, "_orden": (o["fecha"], 0, o["id"])} for o in operaciones]
-    eventos += [{**s, "tipo": "split", "_orden": (s["fecha"], 1, s["id"])} for s in splits]
+    eventos = [
+        {**o, "_orden": (o["fecha"], 0, o["tipo"] == "venta", o["id"])} for o in operaciones
+    ]
+    eventos += [{**s, "tipo": "split", "_orden": (s["fecha"], 1, 0, s["id"])} for s in splits]
     return sorted(eventos, key=lambda e: e["_orden"])
+
+
+def venta_descubierta(operaciones: list[dict], splits: list[dict]) -> Optional[dict]:
+    """La primera venta que vende más papeles de los que había a su fecha (C1).
+
+    Devuelve esa venta con `disponible` (lo que había), o None si todas están
+    cubiertas. Sin este control, vender 500 teniendo 100 daba un realizado
+    inventado y dejaba sin costo a las ventas siguientes.
+    """
+    tenencia = 0.0
+    for evento in eventos_ordenados(operaciones, splits):
+        if evento["tipo"] == "split":
+            tenencia *= evento["ratio"]
+        elif evento["tipo"] == "compra":
+            tenencia += evento["cantidad"]
+        elif evento["cantidad"] > tenencia + TOLERANCIA:
+            return {**evento, "disponible": round(tenencia, 6)}
+        else:
+            tenencia -= evento["cantidad"]
+    return None
 
 
 def recorrer_fifo(

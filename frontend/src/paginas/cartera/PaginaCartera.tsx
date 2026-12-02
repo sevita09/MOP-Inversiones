@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { motivoDelError } from '../../api/cliente'
 import type { Transaccion } from '../../api/tipos'
 import LogoTicker from '../../componentes/LogoTicker'
 import AvisoSplits from '../../componentes/cartera/AvisoSplits'
@@ -25,11 +26,28 @@ function PaginaCartera() {
   const { transacciones, cargando, crear, editar, eliminar } = usarTransacciones()
   const [formulario, setFormulario] = useState<'nueva' | Transaccion | null>(null)
   const [borrando, setBorrando] = useState<Transaccion | null>(null)
+  const [rechazoBorrado, setRechazoBorrado] = useState('')
   const [ajustes, setAjustes] = useState(false)
   const [vista, setVista] = useState<'tenencias' | 'rendimiento' | 'whatif' | 'historial'>('tenencias')
   const [splits, setSplits] = useState(false)
   // Cambia al registrar o borrar un split: fuerza recalcular las tenencias
   const [revisionSplits, setRevisionSplits] = useState(0)
+
+  const cerrarBorrado = () => {
+    setBorrando(null)
+    setRechazoBorrado('')
+  }
+
+  // Si borrar la compra deja sin papeles a una venta de después, el backend lo
+  // rechaza: el diálogo queda abierto con el motivo
+  const borrar = async (operacion: Transaccion) => {
+    try {
+      await eliminar(operacion.id)
+      cerrarBorrado()
+    } catch (error) {
+      setRechazoBorrado(motivoDelError(error, 'No se pudo borrar la operación'))
+    }
+  }
 
   const vacio = !cargando && transacciones.length === 0
 
@@ -215,25 +233,23 @@ function PaginaCartera() {
       )}
 
       {borrando && (
-        <div className="fondo-confirmar" onClick={() => setBorrando(null)}>
+        <div className="fondo-confirmar" onClick={cerrarBorrado}>
           <div className="dialogo-confirmar" onClick={(evento) => evento.stopPropagation()}>
             <p>
               ¿Borrar la {borrando.tipo} de <strong>{borrando.ticker}</strong> del{' '}
               {fecha(borrando.fecha)}?
             </p>
             <p className="nota-confirmar">Se recalculan las tenencias sin esta operación.</p>
+            {rechazoBorrado && <p className="rechazo-borrado">{rechazoBorrado}</p>}
             <div className="botones-confirmar">
               <button
                 type="button"
                 className="boton-borrar"
-                onClick={() => {
-                  void eliminar(borrando.id)
-                  setBorrando(null)
-                }}
+                onClick={() => void borrar(borrando)}
               >
                 Borrar
               </button>
-              <button type="button" className="boton-cancelar" onClick={() => setBorrando(null)}>
+              <button type="button" className="boton-cancelar" onClick={cerrarBorrado}>
                 Cancelar
               </button>
             </div>
