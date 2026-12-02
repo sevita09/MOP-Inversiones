@@ -8,7 +8,7 @@ usuario.
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from app.repositorios import splits as repo_splits
@@ -26,6 +26,12 @@ def fecha_valida(fecha: str) -> bool:
         return True
     except (ValueError, TypeError):
         return False
+
+
+def es_futura(fecha: str) -> bool:
+    """Si la fecha todavía no llegó (C2). Se compara con el día de la compu, no
+    con el de UTC: a las 22 de acá en UTC ya es mañana."""
+    return fecha > date.today().isoformat()
 
 
 def _cantidad(valor: float) -> str:

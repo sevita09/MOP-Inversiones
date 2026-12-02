@@ -39,6 +39,7 @@ from app.servicios.cartera.posiciones import cantidades_en_cartera, tenencias
 from app.servicios.cartera.rendimiento import realizado
 from app.servicios.cartera.transacciones import (
     enriquecer,
+    es_futura,
     fecha_valida,
     precio_sugerido,
     tenencia_insuficiente,
@@ -59,6 +60,11 @@ def _validar(conexion: sqlite3.Connection, ticker: str, fecha: str) -> str:
     if not fecha_valida(fecha):
         raise HTTPException(422, f"Fecha inválida: {fecha} (usar AAAA-MM-DD)")
     return ticker
+
+
+def _no_futura(fecha: str) -> None:
+    if es_futura(fecha):
+        raise HTTPException(422, f"La fecha {fecha} todavía no llegó")
 
 
 def _exigir_tenencia(
@@ -171,6 +177,7 @@ def listar_splits(
 def crear_split(body: SplitPeticion, conexion: sqlite3.Connection = Depends(conexion_api)):
     """Registra un split; recalcula sola la posición (no mueve plata)."""
     ticker = _validar(conexion, body.ticker, body.fecha)
+    _no_futura(body.fecha)
     nuevo = {"id": ULTIMO, "fecha": body.fecha, "ratio": body.ratio}
     _exigir_tenencia(
         conexion, ticker, prefijo="Con ese split, ", splits=_splits_con(conexion, ticker, agregar=nuevo)
@@ -353,6 +360,7 @@ def crear_transaccion(
     body: TransaccionPeticion, conexion: sqlite3.Connection = Depends(conexion_api)
 ):
     ticker = _validar(conexion, body.ticker, body.fecha)
+    _no_futura(body.fecha)
     nueva = {
         "id": ULTIMO, "ticker": ticker, "tipo": body.tipo,
         "fecha": body.fecha, "cantidad": body.cantidad,
@@ -380,6 +388,8 @@ def editar_transaccion(
     cambios = body.model_dump(exclude_none=True)
     if "fecha" in cambios and not fecha_valida(cambios["fecha"]):
         raise HTTPException(422, f"Fecha inválida: {cambios['fecha']} (usar AAAA-MM-DD)")
+    if "fecha" in cambios:
+        _no_futura(cambios["fecha"])
     if "ticker" in cambios:
         ticker = cambios["ticker"].upper()
         if ticker not in universo_completo(conexion):

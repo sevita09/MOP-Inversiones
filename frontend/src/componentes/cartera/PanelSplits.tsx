@@ -4,14 +4,13 @@ import type { Split } from '../../api/tipos'
 import InputNumero from '../bots/InputNumero'
 import LogoTicker from '../LogoTicker'
 import { usarTickers } from '../../hooks/usarTickers'
+import { hoy } from './fechas'
 import './PanelSplits.css'
 
 interface Props {
   alCerrar: () => void
   alCambiar: () => void // para refrescar las tenencias
 }
-
-const HOY = () => new Date().toISOString().slice(0, 10)
 
 function fecha(texto: string): string {
   const [anio, mes, dia] = texto.split('-')
@@ -32,7 +31,7 @@ function PanelSplits({ alCerrar, alCambiar }: Props) {
   const [splits, setSplits] = useState<Split[]>([])
   const [ticker, setTicker] = useState('')
   const [busqueda, setBusqueda] = useState('')
-  const [fechaSplit, setFechaSplit] = useState(HOY())
+  const [fechaSplit, setFechaSplit] = useState(hoy())
   const [ratio, setRatio] = useState<number | null>(null)
   const [nota, setNota] = useState('')
   const [mensaje, setMensaje] = useState('')
@@ -152,6 +151,7 @@ function PanelSplits({ alCerrar, alCambiar }: Props) {
             <input
               type="date"
               value={fechaSplit}
+              max={hoy()}
               onChange={(evento) => setFechaSplit(evento.target.value)}
             />
           </label>

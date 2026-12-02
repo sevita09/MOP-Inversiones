@@ -9,6 +9,7 @@ import type { TasaVigente, Transaccion, TransaccionNueva, TipoOperacion } from '
 import InputNumero from '../bots/InputNumero'
 import LogoTicker from '../LogoTicker'
 import { usarTickers } from '../../hooks/usarTickers'
+import { hoy } from './fechas'
 import './FormularioOperacion.css'
 
 interface Props {
@@ -19,7 +20,6 @@ interface Props {
 
 type ModoCarga = 'monto_final' | 'precio'
 
-const HOY = () => new Date().toISOString().slice(0, 10)
 const pesos = (valor: number) => valor.toLocaleString('es-AR', { maximumFractionDigits: 2 })
 
 /** Alta y edición de una operación real.
@@ -33,7 +33,7 @@ function FormularioOperacion({ operacion, alGuardar, alCerrar }: Props) {
   const [tipo, setTipo] = useState<TipoOperacion>(operacion?.tipo ?? 'compra')
   const [ticker, setTicker] = useState(operacion?.ticker ?? '')
   const [busqueda, setBusqueda] = useState('')
-  const [fecha, setFecha] = useState(operacion?.fecha ?? HOY())
+  const [fecha, setFecha] = useState(operacion?.fecha ?? hoy())
   const [cantidad, setCantidad] = useState<number | null>(operacion?.cantidad ?? null)
   const [modo, setModo] = useState<ModoCarga>('monto_final')
   const [precio, setPrecio] = useState<number | null>(operacion?.precio ?? null)
@@ -263,7 +263,12 @@ function FormularioOperacion({ operacion, alGuardar, alCerrar }: Props) {
         <div className="fila-operacion">
           <label className="campo-operacion">
             <span>Fecha</span>
-            <input type="date" value={fecha} onChange={(evento) => setFecha(evento.target.value)} />
+            <input
+              type="date"
+              value={fecha}
+              max={hoy()}
+              onChange={(evento) => setFecha(evento.target.value)}
+            />
           </label>
           <label className="campo-operacion">
             <span>Cantidad</span>

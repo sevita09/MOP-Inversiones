@@ -1,4 +1,6 @@
 """Validaciones de la cartera: ventas de más, fechas futuras y la curva (C1, C2, C6, C7)."""
+from datetime import date, timedelta
+
 from app.repositorios import splits as repo_splits
 from app.repositorios import transacciones as repo
 from app.servicios.cartera.posiciones import venta_descubierta
@@ -133,3 +135,26 @@ def test_un_papel_ya_descuadrado_se_puede_arreglar(cliente, conexion):
     assert cliente.put(f"/api/cartera/transacciones/{venta['id']}", json={"nota": "revisar"}).status_code == 200
     assert cliente.post("/api/cartera/transacciones", json=peticion("compra", 500, "2026-03-10")).status_code == 201
     assert venta_descubierta(repo.listar_cronologicas(conexion, "GGAL"), []) is None
+
+
+# --- C2: no se cargan fechas futuras ---
+
+
+def test_una_fecha_futura_es_422(cliente):
+    manana = (date.today() + timedelta(days=1)).isoformat()
+    for fecha in ("2030-01-01", manana):
+        respuesta = cliente.post("/api/cartera/transacciones", json=peticion(fecha=fecha))
+        assert respuesta.status_code == 422
+        assert respuesta.json()["detail"] == f"La fecha {fecha} todavía no llegó"
+    assert cliente.post(
+        "/api/cartera/transacciones", json=peticion(fecha=date.today().isoformat())
+    ).status_code == 201
+
+
+def test_tampoco_al_editar_ni_en_los_splits(cliente, conexion):
+    compra = operar(conexion, "compra", 100, "2026-03-10")
+    assert cliente.put(
+        f"/api/cartera/transacciones/{compra['id']}", json={"fecha": "2030-01-01"}
+    ).status_code == 422
+    split = {"ticker": "GGAL", "fecha": "2030-01-01", "ratio": 2, "nota": ""}
+    assert cliente.post("/api/cartera/splits", json=split).status_code == 422
