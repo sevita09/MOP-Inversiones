@@ -1,8 +1,10 @@
 """Validaciones de la cartera: ventas de más, fechas futuras y la curva (C1, C2, C6, C7)."""
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from app.repositorios import splits as repo_splits
 from app.repositorios import transacciones as repo
+from app.repositorios.velas import guardar_velas
+from app.servicios.cartera.curva import serie_valor
 from app.servicios.cartera.posiciones import venta_descubierta
 
 
@@ -12,6 +14,19 @@ def peticion(tipo="compra", cantidad=100, fecha="2026-03-10", ticker="GGAL"):
 
 def operar(conexion, tipo, cantidad, fecha, ticker="GGAL", precio=1000):
     return repo.crear(conexion, ticker, tipo, fecha, cantidad, precio, 0)
+
+
+def velas(conexion, ticker, cierres, hora=3):
+    """Diarias a la medianoche de su bolsa: BYMA a las 03:00 UTC, Nueva York a las 05:00."""
+    guardar_velas(conexion, [
+        {
+            "ticker": ticker, "temporalidad": "D",
+            "ts": int(datetime.strptime(fecha, "%Y-%m-%d").replace(hour=hora, tzinfo=timezone.utc).timestamp()),
+            "apertura": cierre, "maximo": cierre, "minimo": cierre, "cierre": cierre,
+            "volumen": 1000, "es_faltante": 0,
+        }
+        for fecha, cierre in cierres.items()
+    ])
 
 
 # --- C1: no se vende más de lo que había ---
@@ -158,3 +173,18 @@ def test_tampoco_al_editar_ni_en_los_splits(cliente, conexion):
     ).status_code == 422
     split = {"ticker": "GGAL", "fecha": "2030-01-01", "ratio": 2, "nota": ""}
     assert cliente.post("/api/cartera/splits", json=split).status_code == 422
+
+
+# --- C6: una fecha por rueda ---
+
+
+def test_un_papel_local_y_uno_del_exterior_no_repiten_fechas(conexion):
+    ruedas = {"2026-03-10": 1000, "2026-03-11": 1100, "2026-03-12": 1200}
+    velas(conexion, "GGAL", ruedas, hora=3)
+    velas(conexion, "AAPL", {fecha: cierre / 10 for fecha, cierre in ruedas.items()}, hora=4)
+    operar(conexion, "compra", 10, "2026-03-10")
+    operar(conexion, "compra", 10, "2026-03-10", ticker="AAPL", precio=100)
+
+    serie = serie_valor(conexion)
+    assert [punto["fecha"] for punto in serie] == list(ruedas)
+    assert [punto["valor"] for punto in serie] == [11_000, 12_100, 13_200]
