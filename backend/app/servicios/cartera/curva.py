@@ -95,17 +95,21 @@ def _cantidades_y_flujos(conexion: sqlite3.Connection) -> tuple[dict, dict]:
 
 
 def _calendario(conexion: sqlite3.Connection, tickers: list, desde: str) -> list:
-    """Ruedas del mercado desde la primera operación hasta la última con datos."""
+    """Ruedas del mercado desde la primera operación hasta la última con datos.
+
+    Una fecha por rueda (C6): las diarias de BYMA van a las 03:00 UTC y las de
+    Nueva York a las 04:00 o 05:00, así que con un papel de cada lado el mismo
+    día aparecía dos veces y el gráfico de Rendimiento no se dibujaba.
+    """
     if not tickers:
         return []
     marcadores = ",".join("?" * len(tickers))
     filas = conexion.execute(
         f"""SELECT DISTINCT ts FROM velas
-            WHERE ticker IN ({marcadores}) AND temporalidad = 'D' AND es_faltante = 0
-            ORDER BY ts""",
+            WHERE ticker IN ({marcadores}) AND temporalidad = 'D' AND es_faltante = 0""",
         tickers,
     ).fetchall()
-    return [f for f in (_fecha_de(fila["ts"]) for fila in filas) if f >= desde]
+    return sorted({f for f in (_fecha_de(fila["ts"]) for fila in filas) if f >= desde})
 
 
 def serie_valor(
@@ -133,11 +137,20 @@ def serie_valor(
     # anteriores al rango quedan afuera: son de un período que no se está midiendo.
     fechas_con_flujo = sorted(f for f in flujos if not desde or f >= desde)
 
+    # Una operación posterior a la última rueda (cargada un sábado, o hoy antes
+    # de que haya vela) suma un punto propio con los últimos cierres. Si no, la
+    # curva no la ve hasta la rueda siguiente, y el valor actual no coincidía
+    # con el de Tenencias (C7)
+    calendario = _calendario(conexion, tickers, inicio)
+    ultima = fechas_con_movimiento[-1]
+    if ultima >= inicio and (not calendario or ultima > calendario[-1]):
+        calendario.append(ultima)
+
     serie = []
     tenencia: dict = {}
     indice = 0
     indice_flujo = 0
-    for fecha in _calendario(conexion, tickers, inicio):
+    for fecha in calendario:
         # Arrastra todas las operaciones hasta esta rueda (incluidas las
         # anteriores al inicio del rango: la posición viene de antes)
         while indice < len(fechas_con_movimiento) and fechas_con_movimiento[indice] <= fecha:

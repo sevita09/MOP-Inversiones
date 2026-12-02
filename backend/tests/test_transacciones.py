@@ -134,7 +134,8 @@ def test_crear_por_precio_calcula_la_comision(cliente, conexion):
     assert len(cliente.get("/api/cartera/transacciones").json()) == 1
 
 
-def test_la_venta_resta_la_comision(cliente):
+def test_la_venta_resta_la_comision(cliente, conexion):
+    repo.crear(conexion, **{**OPERACION, "fecha": "2026-03-09"})  # los papeles que vende
     creada = cliente.post("/api/cartera/transacciones", json={**PETICION, "tipo": "venta"}).json()
     assert creada["comision"] == 1089.00
     assert creada["monto_final"] == 498911.00  # 500000 − 1089
@@ -155,7 +156,8 @@ def test_crear_por_monto_final_despeja_el_precio(cliente):
     assert creada["comision"] == 1089.00
 
 
-def test_monto_final_en_una_venta(cliente):
+def test_monto_final_en_una_venta(cliente, conexion):
+    repo.crear(conexion, **{**OPERACION, "fecha": "2026-03-09"})
     peticion = {
         "ticker": "GGAL", "tipo": "venta", "fecha": "2026-03-10",
         "cantidad": 100, "monto_final": 498911,

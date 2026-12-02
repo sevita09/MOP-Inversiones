@@ -263,3 +263,8 @@
 .boton-ajustes-cartera.sin-margen {
   margin-left: 0;
 }
+
+.rechazo-borrado {
+  color: #f85149;
+  font-size: 12px;
+}

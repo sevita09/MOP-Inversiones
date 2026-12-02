@@ -37,10 +37,19 @@ from app.servicios.cartera.escenarios import (
 from app.servicios.cartera.marcas import lotes_abiertos, operaciones_de
 from app.servicios.cartera.posiciones import cantidades_en_cartera, tenencias
 from app.servicios.cartera.rendimiento import realizado
-from app.servicios.cartera.transacciones import enriquecer, fecha_valida, precio_sugerido
+from app.servicios.cartera.transacciones import (
+    enriquecer,
+    es_futura,
+    fecha_valida,
+    precio_sugerido,
+    tenencia_insuficiente,
+)
 from app.servicios.tickers_extra import universo_completo
 
 router = APIRouter(prefix="/api/cartera")
+
+# Lo nuevo va último en su día: todavía no tiene id
+ULTIMO = float("inf")
 
 
 def _validar(conexion: sqlite3.Connection, ticker: str, fecha: str) -> str:
@@ -51,6 +60,53 @@ def _validar(conexion: sqlite3.Connection, ticker: str, fecha: str) -> str:
     if not fecha_valida(fecha):
         raise HTTPException(422, f"Fecha inválida: {fecha} (usar AAAA-MM-DD)")
     return ticker
+
+
+def _no_futura(fecha: str) -> None:
+    if es_futura(fecha):
+        raise HTTPException(422, f"La fecha {fecha} todavía no llegó")
+
+
+def _exigir_tenencia(
+    conexion: sqlite3.Connection,
+    ticker: str,
+    estado: int = 422,
+    prefijo: str = "",
+    **cambio,
+) -> None:
+    """Rechaza el cambio si deja una venta del papel sin papeles (C1).
+
+    Si el papel ya venía descuadrado (cargado antes de este control) no se traba
+    nada: hay que poder editarlo para arreglarlo.
+    """
+    problema = tenencia_insuficiente(conexion, ticker, **cambio)
+    if problema and tenencia_insuficiente(conexion, ticker) is None:
+        if prefijo:  # "Sin esa operación, la venta del…"
+            problema = prefijo + problema[0].lower() + problema[1:]
+        raise HTTPException(estado, problema)
+
+
+def _operaciones_con(
+    conexion: sqlite3.Connection,
+    ticker: str,
+    quitar: Optional[int] = None,
+    agregar: Optional[dict] = None,
+) -> list:
+    """Las operaciones del papel como quedarían con el cambio, sin guardarlo."""
+    operaciones = [o for o in repo.listar_cronologicas(conexion, ticker) if o["id"] != quitar]
+    if agregar is not None and agregar["ticker"] == ticker:
+        operaciones.append(agregar)
+    return operaciones
+
+
+def _splits_con(
+    conexion: sqlite3.Connection,
+    ticker: str,
+    quitar: Optional[int] = None,
+    agregar: Optional[dict] = None,
+) -> list:
+    splits = [s for s in repo_splits.listar_cronologicos(conexion, ticker) if s["id"] != quitar]
+    return splits + ([agregar] if agregar else [])
 
 
 def _precio_y_comision(
@@ -121,6 +177,11 @@ def listar_splits(
 def crear_split(body: SplitPeticion, conexion: sqlite3.Connection = Depends(conexion_api)):
     """Registra un split; recalcula sola la posición (no mueve plata)."""
     ticker = _validar(conexion, body.ticker, body.fecha)
+    _no_futura(body.fecha)
+    nuevo = {"id": ULTIMO, "fecha": body.fecha, "ratio": body.ratio}
+    _exigir_tenencia(
+        conexion, ticker, prefijo="Con ese split, ", splits=_splits_con(conexion, ticker, agregar=nuevo)
+    )
     creado = repo_splits.crear(conexion, ticker, body.fecha, body.ratio, body.nota.strip())
     if creado is None:
         raise HTTPException(409, f"Ya hay un split de {ticker} en esa fecha")
@@ -129,6 +190,15 @@ def crear_split(body: SplitPeticion, conexion: sqlite3.Connection = Depends(cone
 
 @router.delete("/splits/{id_split}")
 def eliminar_split(id_split: int, conexion: sqlite3.Connection = Depends(conexion_api)):
+    split = repo_splits.obtener(conexion, id_split)
+    if split is not None:
+        _exigir_tenencia(
+            conexion,
+            split["ticker"],
+            estado=409,
+            prefijo="Sin ese split, ",
+            splits=_splits_con(conexion, split["ticker"], quitar=id_split),
+        )
     if not repo_splits.eliminar(conexion, id_split):
         raise HTTPException(404, "Split no encontrado")
     return {"ok": True}
@@ -142,6 +212,16 @@ def listar_splits_propuestos(conexion: sqlite3.Connection = Depends(conexion_api
 
 @router.post("/splits/propuestos/{id_detectado}/registrar", status_code=201)
 def registrar_split_propuesto(id_detectado: int, conexion: sqlite3.Connection = Depends(conexion_api)):
+    detectado = repo_splits.obtener_detectado(conexion, id_detectado)
+    if detectado is not None:
+        nuevo = {"id": ULTIMO, "fecha": detectado["fecha"], "ratio": detectado["ratio"]}
+        _exigir_tenencia(
+            conexion,
+            detectado["ticker"],
+            estado=409,
+            prefijo="Con ese split, ",
+            splits=_splits_con(conexion, detectado["ticker"], agregar=nuevo),
+        )
     creado = splits_propuestos.registrar(conexion, id_detectado)
     if creado is None:
         raise HTTPException(404, "No hay un split propuesto con ese id")
@@ -280,6 +360,12 @@ def crear_transaccion(
     body: TransaccionPeticion, conexion: sqlite3.Connection = Depends(conexion_api)
 ):
     ticker = _validar(conexion, body.ticker, body.fecha)
+    _no_futura(body.fecha)
+    nueva = {
+        "id": ULTIMO, "ticker": ticker, "tipo": body.tipo,
+        "fecha": body.fecha, "cantidad": body.cantidad,
+    }
+    _exigir_tenencia(conexion, ticker, operaciones=_operaciones_con(conexion, ticker, agregar=nueva))
     precio, comision = _precio_y_comision(
         conexion, ticker, body.fecha, body.tipo, body.cantidad, body.precio, body.monto_final
     )
@@ -302,16 +388,26 @@ def editar_transaccion(
     cambios = body.model_dump(exclude_none=True)
     if "fecha" in cambios and not fecha_valida(cambios["fecha"]):
         raise HTTPException(422, f"Fecha inválida: {cambios['fecha']} (usar AAAA-MM-DD)")
+    if "fecha" in cambios:
+        _no_futura(cambios["fecha"])
     if "ticker" in cambios:
         ticker = cambios["ticker"].upper()
         if ticker not in universo_completo(conexion):
             raise HTTPException(422, f"Ticker desconocido: {ticker}")
         cambios["ticker"] = ticker
 
+    # Cómo quedan el papel de antes y el de ahora (si cambió el ticker, son dos)
+    futura = {**actual, **cambios}
+    for papel in {actual["ticker"], futura["ticker"]}:
+        _exigir_tenencia(
+            conexion,
+            papel,
+            operaciones=_operaciones_con(conexion, papel, quitar=id_transaccion, agregar=futura),
+        )
+
     # Si cambió algo que afecta el cálculo, recalcular precio y comisión juntos
     afecta = {"cantidad", "precio", "monto_final", "tipo", "fecha", "ticker"} & set(cambios)
     if afecta:
-        futura = {**actual, **cambios}
         if "monto_final" in cambios:
             precio_entrada, monto_entrada = None, cambios["monto_final"]
         elif "precio" in cambios:
@@ -341,6 +437,15 @@ def editar_transaccion(
 def eliminar_transaccion(
     id_transaccion: int, conexion: sqlite3.Connection = Depends(conexion_api)
 ):
+    actual = repo.obtener(conexion, id_transaccion)
+    if actual is not None:
+        _exigir_tenencia(
+            conexion,
+            actual["ticker"],
+            estado=409,
+            prefijo="Sin esa operación, ",
+            operaciones=_operaciones_con(conexion, actual["ticker"], quitar=id_transaccion),
+        )
     if not repo.eliminar(conexion, id_transaccion):
         raise HTTPException(404, "Operación no encontrada")
     return {"ok": True}

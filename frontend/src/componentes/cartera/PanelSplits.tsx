@@ -1,17 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
-import { crearSplit, eliminarSplit, obtenerSplits } from '../../api/cliente'
+import { crearSplit, eliminarSplit, motivoDelError, obtenerSplits } from '../../api/cliente'
 import type { Split } from '../../api/tipos'
 import InputNumero from '../bots/InputNumero'
 import LogoTicker from '../LogoTicker'
 import { usarTickers } from '../../hooks/usarTickers'
+import { hoy } from './fechas'
 import './PanelSplits.css'
 
 interface Props {
   alCerrar: () => void
   alCambiar: () => void // para refrescar las tenencias
 }
-
-const HOY = () => new Date().toISOString().slice(0, 10)
 
 function fecha(texto: string): string {
   const [anio, mes, dia] = texto.split('-')
@@ -32,7 +31,7 @@ function PanelSplits({ alCerrar, alCambiar }: Props) {
   const [splits, setSplits] = useState<Split[]>([])
   const [ticker, setTicker] = useState('')
   const [busqueda, setBusqueda] = useState('')
-  const [fechaSplit, setFechaSplit] = useState(HOY())
+  const [fechaSplit, setFechaSplit] = useState(hoy())
   const [ratio, setRatio] = useState<number | null>(null)
   const [nota, setNota] = useState('')
   const [mensaje, setMensaje] = useState('')
@@ -73,17 +72,20 @@ function PanelSplits({ alCerrar, alCambiar }: Props) {
       cargar()
       alCambiar()
     } catch (error) {
-      const texto = error instanceof Error ? error.message : ''
-      setMensaje(
-        texto.includes('409') ? 'Ya hay un split de ese papel en esa fecha' : 'No se pudo guardar',
-      )
+      setMensaje(motivoDelError(error, 'No se pudo guardar'))
     } finally {
       setGuardando(false)
     }
   }
 
   const borrar = async (id: number) => {
-    await eliminarSplit(id)
+    setMensaje('')
+    try {
+      await eliminarSplit(id)
+    } catch (error) {
+      // Sin el split, una venta de después puede quedar sin papeles
+      return setMensaje(motivoDelError(error, 'No se pudo borrar el split'))
+    }
     cargar()
     alCambiar()
   }
@@ -149,6 +151,7 @@ function PanelSplits({ alCerrar, alCambiar }: Props) {
             <input
               type="date"
               value={fechaSplit}
+              max={hoy()}
               onChange={(evento) => setFechaSplit(evento.target.value)}
             />
           </label>
