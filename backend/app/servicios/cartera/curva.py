@@ -137,11 +137,20 @@ def serie_valor(
     # anteriores al rango quedan afuera: son de un período que no se está midiendo.
     fechas_con_flujo = sorted(f for f in flujos if not desde or f >= desde)
 
+    # Una operación posterior a la última rueda (cargada un sábado, o hoy antes
+    # de que haya vela) suma un punto propio con los últimos cierres. Si no, la
+    # curva no la ve hasta la rueda siguiente, y el valor actual no coincidía
+    # con el de Tenencias (C7)
+    calendario = _calendario(conexion, tickers, inicio)
+    ultima = fechas_con_movimiento[-1]
+    if ultima >= inicio and (not calendario or ultima > calendario[-1]):
+        calendario.append(ultima)
+
     serie = []
     tenencia: dict = {}
     indice = 0
     indice_flujo = 0
-    for fecha in _calendario(conexion, tickers, inicio):
+    for fecha in calendario:
         # Arrastra todas las operaciones hasta esta rueda (incluidas las
         # anteriores al inicio del rango: la posición viene de antes)
         while indice < len(fechas_con_movimiento) and fechas_con_movimiento[indice] <= fecha:

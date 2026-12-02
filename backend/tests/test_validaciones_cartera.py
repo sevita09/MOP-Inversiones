@@ -4,8 +4,9 @@ from datetime import date, datetime, timedelta, timezone
 from app.repositorios import splits as repo_splits
 from app.repositorios import transacciones as repo
 from app.repositorios.velas import guardar_velas
+from app.servicios.cartera.benchmarks import comparacion
 from app.servicios.cartera.curva import serie_valor
-from app.servicios.cartera.posiciones import venta_descubierta
+from app.servicios.cartera.posiciones import tenencias, venta_descubierta
 
 
 def peticion(tipo="compra", cantidad=100, fecha="2026-03-10", ticker="GGAL"):
@@ -188,3 +189,23 @@ def test_un_papel_local_y_uno_del_exterior_no_repiten_fechas(conexion):
     serie = serie_valor(conexion)
     assert [punto["fecha"] for punto in serie] == list(ruedas)
     assert [punto["valor"] for punto in serie] == [11_000, 12_100, 13_200]
+
+
+# --- C7: el mismo valor actual en Rendimiento y en Tenencias ---
+
+
+def test_una_compra_despues_de_la_ultima_rueda_entra_en_la_curva(conexion):
+    velas(conexion, "GGAL", {"2026-03-12": 1000, "2026-03-13": 1480})  # jueves y viernes
+    operar(conexion, "compra", 40, "2026-03-12")
+    operar(conexion, "compra", 60, "2026-03-14")  # sábado: todavía no hay rueda después
+
+    totales = comparacion(conexion)["totales"]
+    assert totales["hasta"] == "2026-03-14"
+    assert totales["valor_actual"] == tenencias(conexion)["totales"]["valor_actual"] == 148_000
+    assert totales["aportado_neto"] == 100_000
+
+
+def test_con_la_rueda_siguiente_el_punto_del_sabado_desaparece(conexion):
+    velas(conexion, "GGAL", {"2026-03-13": 1000, "2026-03-16": 1100})
+    operar(conexion, "compra", 100, "2026-03-14")
+    assert [punto["fecha"] for punto in serie_valor(conexion)] == ["2026-03-16"]
