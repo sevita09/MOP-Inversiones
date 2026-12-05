@@ -38,8 +38,9 @@ CEDEARS = [
 
 # Índices de la rueda local: cotizan en ARS, igual que los papeles BYMA, y por
 # eso también se pueden ver en USD vía CCL (el "Merval en dólares").
-# ticker propio -> símbolo de Yahoo Finance.
-INDICES_LOCALES = {"MERVAL": "^MERV"}
+# ticker propio -> símbolo de Yahoo Finance. El MERVAL es el MSCI Merval desde el
+# 19/10/2026 (el ^MERV se dio de baja): el empalme está en servicios/merval.py
+INDICES_LOCALES = {"MERVAL": "^768692-ARS-STRD"}
 
 # ADR de GGAL en NYSE: solo se usa para calcular la tasa CCL, no se muestra en la UI
 TICKER_CCL_BASE = "GGALD"
