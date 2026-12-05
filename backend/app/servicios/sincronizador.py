@@ -17,6 +17,7 @@ from app.repositorios.velas import (
 )
 from app.db import obtener_conexion
 from app.servicios.descarga import descargar_velas, en_paralelo
+from app.servicios.logos import reintentar_actualizados
 from app.servicios.merval import TICKER as TICKER_MERVAL
 from app.servicios.periodos import fin_de_periodo, inicio_periodo
 from app.servicios.programador import INTERVALO_RUEDA, en_rueda
@@ -339,6 +340,7 @@ def sincronizar_todo(
                     fallas[temporalidad] = error
             yield partial(bajar_papel, ticker, simbolo, pedidos, fallas)
 
+    actualizados: set[str] = set()
     for (ticker, _, etapa), descargas in zip(pares, en_paralelo(tareas())):
         if avance:
             avance.empezar(etapa)
@@ -360,6 +362,7 @@ def sincronizar_todo(
             if guardadas:
                 resumen["velas_guardadas"] += guardadas
                 resumen["pares_sincronizados"] += 1
+                actualizados.add(ticker)
         # Las diarias traen la marca del split: la historia se rehace al final
         diarias = descargas.get("D")
         if isinstance(diarias, list):
@@ -369,6 +372,12 @@ def sincronizar_todo(
         resumen["velas_refrescadas"] += refrescar_velas_en_curso(conexion, ticker)
         if avance:
             avance.terminar()
+
+    # Los papeles sin logo que se acaban de actualizar: se buscan en otro hilo
+    try:
+        resumen["logos_buscados"] = len(reintentar_actualizados(conexion, actualizados))
+    except Exception as error:  # el logo nunca frena el sync
+        resumen["errores"].append(f"logos: {error}")
 
     rehechos, errores = rehacer_pendientes(
         conexion, {ticker: simbolo for ticker, simbolo, _ in pares}, ahora

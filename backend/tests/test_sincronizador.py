@@ -391,3 +391,23 @@ def test_los_pasos_reales_cuentan_sus_papeles(conexion):
     assert unidades["Reparación de huecos"] == len(tickers_a_reparar())
     assert unidades["Retornos"] == 1
     assert unidades["Dólar CCL"] == 1
+
+
+def test_los_papeles_sin_logo_que_se_actualizan_se_mandan_a_buscar(conexion, tmp_path):
+    """El sync no espera la búsqueda: solo dice quiénes se actualizaron."""
+    from app.repositorios import logos_pendientes
+
+    logos_pendientes.anotar(conexion, ["YPFD", "PAMP"], "2000-01-01")
+    lanzados = []
+    with patch.object(sincronizador, "todos_los_tickers", return_value=["GGAL", "YPFD"]), \
+         patch.object(sincronizador, "TEMPORALIDADES", ["D"]), \
+         patch("app.config.ADR", {}), \
+         patch.object(sincronizador, "descargar_velas",
+                      lambda ticker, *a, **k: [dict(vela_diaria(LUNES), ticker=ticker)]), \
+         patch("app.servicios.logos.CARPETA_LOGOS", tmp_path), \
+         patch("app.servicios.logos.buscar_en_background",
+               lambda tickers, grupos=None: lanzados.append(tickers)):
+        resumen = sincronizar_todo(conexion, AHORA)
+
+    assert lanzados == [["YPFD"]]  # PAMP no se actualizó; GGAL ya tiene logo (no está en la lista)
+    assert resumen["logos_buscados"] == 1
