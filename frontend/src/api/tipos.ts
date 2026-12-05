@@ -45,6 +45,8 @@ export interface Paneles {
 export interface Precio {
   cierre: number
   variacion_pct: number | null
+  /** AAAA-MM-DD de la última vela si Yahoo dejó de dar la serie; si no, null */
+  sin_datos_desde: string | null
 }
 
 export type Precios = Record<string, Precio>

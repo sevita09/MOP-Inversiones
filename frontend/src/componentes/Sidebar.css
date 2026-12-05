@@ -237,6 +237,12 @@
   color: #f85149;
 }
 
+/* Serie que Yahoo dejó de dar: en lugar de una variación vieja */
+.ticker-variacion.sin-datos {
+  color: #6e7681;
+  font-style: italic;
+}
+
 .fondo-confirmar {
   position: fixed;
   inset: 0;

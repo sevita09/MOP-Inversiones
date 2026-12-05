@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timezone
+from statistics import median
 from typing import Optional
 
-from app.config import ADR, SUFIJO_ADR, tickers_en_pesos
+from app.config import ADR, SUFIJO_ADR, tickers_de_la_rueda_local, tickers_en_pesos
 from app.repositorios.tickers_extra import listar as listar_tickers_extra
 from app.repositorios.velas import obtener_ultimas_velas
 from app.servicios.dolar import serie_ccl, tasa_ccl_para_ts
@@ -75,15 +77,58 @@ def precio_de_ticker(
     return {"cierre": round(cierre, 4), "variacion_pct": variacion}
 
 
+# Una serie que quedó más de esto atrás de su mercado dejó de actualizarse
+DIAS_SIN_DATOS = 7
+
+
+def series_sin_datos(conexion: sqlite3.Connection) -> dict[str, str]:
+    """Las series que Yahoo dejó de dar: {ticker: día de su última vela real}.
+
+    Se comparan con su mercado (BYMA o el exterior): una queda marcada si su
+    última diaria real tiene más de DIAS_SIN_DATOS días menos que la mediana de
+    las de su mercado. Así un fin de semana largo no marca a nadie (todo el
+    mercado quedó igual) y la cripto, que opera el sábado, no adelanta la vara.
+    Pasaba con el ^MERV desde el 16/10 y con ROKU desde el 9/11: la watchlist
+    mostraba su última variación como si fuera de hoy.
+    """
+    # Las que se bajan de Yahoo (las sintéticas del dólar no pueden quedar sin
+    # datos así). Una por una con el índice: el MAX agrupado tardaba 0,7 s
+    filas = conexion.execute(
+        """SELECT r.ticker,
+                  (SELECT ts FROM velas v
+                   WHERE v.ticker = r.ticker AND v.temporalidad = 'D'
+                     AND v.es_faltante = 0 AND v.cierre > 0
+                   ORDER BY ts DESC LIMIT 1) AS ultima
+           FROM registro_sync r
+           WHERE r.temporalidad = 'D'"""
+    ).fetchall()
+    filas = [fila for fila in filas if fila["ultima"] is not None]
+    locales = set(tickers_de_la_rueda_local())
+    por_mercado: dict[bool, list[int]] = {}
+    for fila in filas:
+        por_mercado.setdefault(fila["ticker"] in locales, []).append(fila["ultima"])
+    referencia = {local: median(ultimas) for local, ultimas in por_mercado.items()}
+    return {
+        fila["ticker"]: datetime.fromtimestamp(fila["ultima"], tz=timezone.utc).date().isoformat()
+        for fila in filas
+        if fila["ultima"] < referencia[fila["ticker"] in locales] - DIAS_SIN_DATOS * 86400
+    }
+
+
 def calcular_precios(
     conexion: sqlite3.Connection, tickers: list[str], moneda: str
 ) -> dict:
-    """Precio y variación de cada ticker. Carga la serie CCL una sola vez."""
+    """Precio y variación de cada ticker. Carga la serie CCL una sola vez.
+
+    Una serie que dejó de actualizarse lleva `sin_datos_desde` (el día de su
+    última vela): su variación no es la de hoy.
+    """
     fechas, valores = serie_ccl(conexion)
     convertibles = _tickers_convertibles(conexion)
+    sin_datos = series_sin_datos(conexion)
     precios = {}
     for ticker in tickers:
         dato = precio_de_ticker(conexion, ticker, moneda, fechas, valores, convertibles)
         if dato is not None:
-            precios[ticker] = dato
+            precios[ticker] = {**dato, "sin_datos_desde": sin_datos.get(ticker)}
     return precios
