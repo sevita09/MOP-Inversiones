@@ -238,3 +238,43 @@ def test_la_busqueda_actualiza_la_lista(conexion, carpeta_logos, sin_red, monkey
     monkeypatch.setattr(logos, "descargar_logo", lambda ticker, *_: ticker == "KO")
     assert logos.buscar(conexion, ["KO", "V"], pausa=0) == 1
     assert logos_pendientes.listar(conexion) == {"V": HOY}
+
+
+# --- lo que ve la UI ---
+
+
+@pytest.fixture
+def estado_limpio(monkeypatch):
+    monkeypatch.setattr(logos, "_conseguidos", set())
+    monkeypatch.setattr(logos, "_busquedas", 0)
+
+
+def test_el_estado_cuenta_los_logos_conseguidos(conexion, carpeta_logos, sin_red, monkeypatch, estado_limpio):
+    monkeypatch.setattr(logos, "descargar_logo", lambda ticker, *_: ticker == "KO")
+    logos.buscar(conexion, ["KO", "V"], pausa=0)
+    assert logos.estado() == {"buscando": False, "conseguidos": ["KO"]}
+
+
+def test_la_busqueda_en_otro_hilo_se_ve_en_curso_hasta_que_termina(carpeta_logos, estado_limpio, monkeypatch):
+    import threading
+
+    soltar, empezo = threading.Event(), threading.Event()
+
+    def busqueda_lenta(conexion):
+        empezo.set()
+        soltar.wait(5)
+
+    monkeypatch.setattr("app.db.obtener_conexion", lambda: MagicMock())
+    logos._en_hilo(busqueda_lenta)
+    assert logos.estado()["buscando"]  # ya antes de que arranque el hilo
+    empezo.wait(5)
+    soltar.set()
+    for _ in range(100):
+        if not logos.estado()["buscando"]:
+            break
+        threading.Event().wait(0.01)
+    assert not logos.estado()["buscando"]
+
+
+def test_el_endpoint_del_estado(cliente, estado_limpio):
+    assert cliente.get("/api/logos/estado").json() == {"buscando": False, "conseguidos": []}

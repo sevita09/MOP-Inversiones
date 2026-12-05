@@ -17,7 +17,7 @@ import threading
 import time
 from datetime import date
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 import httpx
 
@@ -42,6 +42,19 @@ SIMBOLOS_TRADINGVIEW = {"DISN": "NYSE:DIS", "BRKB": "NYSE:BRK.B"}
 
 # Entre pedido y pedido, para no martillar a TradingView
 PAUSA = 0.2
+
+# Para la UI (`estado`): los logos conseguidos desde que arrancó la app y cuántas
+# búsquedas corren. Un logo que la lista pidió antes de que se bajara falló con
+# 404: con esto sabe cuándo volver a pedirlo
+_conseguidos: set[str] = set()
+_busquedas = 0
+_candado = threading.Lock()
+
+
+def estado() -> dict:
+    """{buscando: hay una búsqueda en curso, conseguidos: [tickers bajados desde el arranque]}."""
+    with _candado:
+        return {"buscando": _busquedas > 0, "conseguidos": sorted(_conseguidos)}
 
 
 def tickers_con_logo() -> list[str]:
@@ -146,29 +159,43 @@ def buscar(
             except Exception:
                 bajado = False
             (conseguidos if bajado else fallidos).append(ticker)
+            if bajado:
+                with _candado:  # la UI lo ve enseguida, sin esperar al resto
+                    _conseguidos.add(ticker)
     repo.quitar(conexion, conseguidos)
     repo.anotar(conexion, fallidos, date.today().isoformat())
     return len(conseguidos)
 
 
-def _buscar_con_conexion_propia(tickers: list[str], grupos: dict[str, str]) -> None:
-    """Para un hilo aparte: cada hilo necesita su conexión a SQLite."""
-    from app.db import obtener_conexion
+def _en_hilo(funcion: Callable[[sqlite3.Connection], object]) -> None:
+    """Corre `funcion(conexion)` en un hilo aparte, con su propia conexión a SQLite.
 
-    conexion = obtener_conexion()
-    try:
-        buscar(conexion, tickers, grupos)
-    finally:
-        conexion.close()
+    La búsqueda cuenta como en curso desde antes de lanzar el hilo: la UI que
+    pregunta enseguida (al arrancar) ya la ve.
+    """
+    global _busquedas
+    with _candado:
+        _busquedas += 1
+
+    def correr():
+        global _busquedas
+        from app.db import obtener_conexion
+
+        try:
+            conexion = obtener_conexion()
+            try:
+                funcion(conexion)
+            finally:
+                conexion.close()
+        finally:
+            with _candado:
+                _busquedas -= 1
+
+    threading.Thread(target=correr, name="logos-mop", daemon=True).start()
 
 
 def buscar_en_background(tickers: list[str], grupos: Optional[dict[str, str]] = None) -> None:
-    threading.Thread(
-        target=_buscar_con_conexion_propia,
-        args=(tickers, grupos or {}),
-        name="logos-mop",
-        daemon=True,
-    ).start()
+    _en_hilo(lambda conexion: buscar(conexion, tickers, grupos or {}))
 
 
 def descargar_logo_extra_en_background(ticker: str, grupo: str) -> None:
@@ -200,17 +227,7 @@ def asegurar_logos(conexion: sqlite3.Connection, pausa: float = PAUSA) -> int:
 
 def asegurar_logos_en_background() -> None:
     """Lanza asegurar_logos en un thread aparte (no bloquea el arranque)."""
-
-    def correr():
-        from app.db import obtener_conexion
-
-        conexion = obtener_conexion()
-        try:
-            asegurar_logos(conexion)
-        finally:
-            conexion.close()
-
-    threading.Thread(target=correr, name="logos-mop", daemon=True).start()
+    _en_hilo(asegurar_logos)
 
 
 def reintentar_actualizados(conexion: sqlite3.Connection, actualizados: Iterable[str]) -> list[str]:

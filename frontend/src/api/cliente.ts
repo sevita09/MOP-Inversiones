@@ -127,8 +127,18 @@ export function obtenerIndicadores(
   return obtenerJson<RespuestaIndicadores>(`/api/indicadores?${parametros}`)
 }
 
-export function urlLogo(ticker: string): string {
-  return `${URL_BASE}/api/logo/${ticker}`
+/** `reintento`: otra URL para el mismo logo, así un 404 anterior no queda en caché */
+export function urlLogo(ticker: string, reintento = false): string {
+  return `${URL_BASE}/api/logo/${ticker}${reintento ? '?reintento=1' : ''}`
+}
+
+export interface EstadoLogos {
+  buscando: boolean
+  conseguidos: string[]
+}
+
+export function obtenerEstadoLogos(): Promise<EstadoLogos> {
+  return obtenerJson<EstadoLogos>('/api/logos/estado')
 }
 
 export function obtenerTickers(): Promise<Paneles> {

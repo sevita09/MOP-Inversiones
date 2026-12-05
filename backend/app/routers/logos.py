@@ -1,9 +1,19 @@
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
-from app.servicios.logos import ruta_logo, tiene_logo
+from app.servicios.logos import estado, ruta_logo, tiene_logo
 
 router = APIRouter(prefix="/api")
+
+
+@router.get("/logos/estado")
+def estado_logos():
+    """Si hay una búsqueda de logos en curso y cuáles se consiguieron desde el arranque.
+
+    La lista pide los logos apenas abre la app; los que todavía no estaban dan
+    404, y con esto sabe cuándo volver a pedirlos.
+    """
+    return estado()
 
 
 @router.get("/logo/{ticker}")
