@@ -5,6 +5,8 @@ import { paramsQueryDe } from '../componentes/grafico/config/paramsIndicadores'
 import type { Moneda, SerieIndicador, Temporalidad } from '../api/tipos'
 
 export interface DatosBollinger {
+  /** "ticker-temporalidad-moneda" del pedido, para emparejarlas con sus velas */
+  clave: string
   ts: number[]
   series: Record<string, SerieIndicador>
 }
@@ -31,7 +33,12 @@ export function usarBollinger(
     let vigente = true
     obtenerIndicadores(ticker, temporalidad, moneda, 'bollinger', params)
       .then((respuesta) => {
-        if (vigente) setDatos({ ts: respuesta.ts, series: respuesta.indicadores.bollinger })
+        if (vigente)
+          setDatos({
+            clave: `${ticker}-${temporalidad}-${moneda}`,
+            ts: respuesta.ts,
+            series: respuesta.indicadores.bollinger,
+          })
       })
       .catch(() => {
         if (vigente) setDatos(null)

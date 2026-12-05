@@ -5,6 +5,8 @@ import { paramsQueryDe } from '../componentes/grafico/config/paramsIndicadores'
 import type { Moneda, SerieIndicador, Temporalidad } from '../api/tipos'
 
 export interface DatosBandas {
+  /** "ticker-temporalidad-moneda" del pedido, para emparejarlas con sus velas */
+  clave: string
   ts: number[]
   series: Record<string, SerieIndicador>
 }
@@ -32,7 +34,12 @@ export function usarBandas(
     let vigente = true
     obtenerIndicadores(ticker, temporalidad, moneda, 'bandas', params)
       .then((respuesta) => {
-        if (vigente) setDatos({ ts: respuesta.ts, series: respuesta.indicadores.bandas })
+        if (vigente)
+          setDatos({
+            clave: `${ticker}-${temporalidad}-${moneda}`,
+            ts: respuesta.ts,
+            series: respuesta.indicadores.bandas,
+          })
       })
       .catch(() => {
         // Un fallo deja las bandas sin datos; el precio sigue mostrándose

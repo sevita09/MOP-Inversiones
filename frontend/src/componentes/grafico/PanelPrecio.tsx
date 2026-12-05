@@ -177,10 +177,15 @@ const PanelPrecio = forwardRef<PanelPrecioHandle, Props>(function PanelPrecio(
   const tenenciaPrim = useRef<PrimitivaTenencia | null>(null)
   const operacionesPrim = useRef<PrimitivaOperaciones | null>(null)
   const lineasNiveles = useRef<IPriceLine[]>([])
-  const { velas, vista, cargando, error } = usarVelas(ticker, temporalidad, moneda)
+  const { velas, vista, clave, cargando, error } = usarVelas(ticker, temporalidad, moneda)
   // La media y las bandas salen del mismo indicador: basta con que alguno esté activo
-  const bandas = usarBandas(ticker, temporalidad, moneda, mostrarEma || mostrarBandas)
-  const bollinger = usarBollinger(ticker, temporalidad, moneda, mostrarBollinger)
+  const bandasCargadas = usarBandas(ticker, temporalidad, moneda, mostrarEma || mostrarBandas)
+  const bollingerCargado = usarBollinger(ticker, temporalidad, moneda, mostrarBollinger)
+  // Solo se dibujan las de las velas que se ven. El gráfico numera las velas con
+  // las fechas de todas sus series juntas: las bandas del papel anterior (otro
+  // horario, otra historia) correrían esa numeración y con ella el encuadre.
+  const bandas = bandasCargadas?.clave === clave ? bandasCargadas : null
+  const bollinger = bollingerCargado?.clave === clave ? bollingerCargado : null
   const bollingerRef = useRef(bollinger)
   bollingerRef.current = bollinger
   const niveles = usarNivelesSwing(ticker, temporalidad, moneda, mostrarNiveles)
@@ -523,26 +528,43 @@ const PanelPrecio = forwardRef<PanelPrecioHandle, Props>(function PanelPrecio(
     })
   }, [emasExtra, velas, temporalidad])
 
+  // Todo lo que cambia los datos del gráfico pasa por el sincronizador: deja el
+  // rango compartido y no les manda a los osciladores los rangos intermedios
+  const volcarEnPrecio = useCallback(
+    (volcar: () => void) => {
+      const chart = grafico.current
+      if (chart && sincronizador) sincronizador.volcar(chart, volcar)
+      else volcar()
+    },
+    [sincronizador],
+  )
+
   // Dibujar las EMAs extra (comparten el toggle de la EMA central)
   useEffect(() => {
     const chart = grafico.current
     if (!chart) return
-    if (mostrarEma) {
-      sincronizarEmasExtra(chart, seriesEmasExtra.current, emasCalculadas, velas)
-    } else {
-      limpiarEmasExtra(chart, seriesEmasExtra.current)
-    }
-  }, [mostrarEma, emasCalculadas, velas])
+    volcarEnPrecio(() => {
+      if (mostrarEma) {
+        sincronizarEmasExtra(chart, seriesEmasExtra.current, emasCalculadas, velas)
+      } else {
+        limpiarEmasExtra(chart, seriesEmasExtra.current)
+      }
+    })
+  }, [mostrarEma, emasCalculadas, velas, volcarEnPrecio])
 
   // Volcar los datos cuando cambian (ticker/temporalidad/moneda)
   useEffect(() => {
-    if (serieEma.current) volcarEma(serieEma.current, bandas)
-    if (seriesBandas.current) volcarBandas(seriesBandas.current, bandas)
-  }, [bandas])
+    volcarEnPrecio(() => {
+      if (serieEma.current) volcarEma(serieEma.current, bandas)
+      if (seriesBandas.current) volcarBandas(seriesBandas.current, bandas)
+    })
+  }, [bandas, volcarEnPrecio])
 
   useEffect(() => {
-    if (seriesBollinger.current) volcarBollinger(seriesBollinger.current, bollinger)
-  }, [bollinger])
+    volcarEnPrecio(() => {
+      if (seriesBollinger.current) volcarBollinger(seriesBollinger.current, bollinger)
+    })
+  }, [bollinger, volcarEnPrecio])
 
   // Aplicar el estilo del usuario en vivo (doble click → cambia color/línea).
   // Se depende de los campos, no del objeto (estiloDe devuelve uno nuevo por render).
@@ -579,13 +601,10 @@ const PanelPrecio = forwardRef<PanelPrecioHandle, Props>(function PanelPrecio(
   // por el sincronizador: así los osciladores no le devuelven el rango anterior.
   const vistaEncuadrada = useRef('')
   useEffect(() => {
-    const chart = grafico.current
-    const volcar = () => {
+    volcarEnPrecio(() => {
       if (serie.current) volcarDatos(serie.current, tipo, velas)
       serieVolumen.current?.setData(datosVolumen(velas))
-    }
-    if (chart && sincronizador) sincronizador.volcar(chart, volcar)
-    else volcar()
+    })
 
     if (velas.length > 0 && vista !== vistaEncuadrada.current) {
       // Con una sola vela no hay encuadre: se ve entera, como un fitContent
@@ -594,10 +613,10 @@ const PanelPrecio = forwardRef<PanelPrecioHandle, Props>(function PanelPrecio(
         to: (velas.length - 1) as Logical,
       }
       if (sincronizador) sincronizador.encuadrar(rango)
-      else chart?.timeScale().setVisibleLogicalRange(rango)
+      else grafico.current?.timeScale().setVisibleLogicalRange(rango)
       vistaEncuadrada.current = vista
     }
-  }, [velas, vista, temporalidad, tipo, sincronizador])
+  }, [velas, vista, temporalidad, tipo, sincronizador, volcarEnPrecio])
 
   // El índice bajo el crosshair sale del ts compartido; sin crosshair, la última vela
   const indiceActivo = tsActivo != null ? indicePorTs.get(tsActivo) ?? null : null
