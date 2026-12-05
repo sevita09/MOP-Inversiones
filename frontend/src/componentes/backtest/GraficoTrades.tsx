@@ -79,7 +79,7 @@ function GraficoTrades({
         low: vela.minimo,
         close: vela.cierre,
       }))
-    sincronizador.volcarYSincronizar(chart, () => {
+    sincronizador.volcar(chart, () => {
       serieRef.current?.setData(datos)
     })
   }, [velas, desde, hasta, sincronizador])

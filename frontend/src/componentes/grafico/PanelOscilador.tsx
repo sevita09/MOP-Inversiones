@@ -163,7 +163,7 @@ function PanelOscilador({
     })
 
     grafico.current = chart
-    sincronizador.volcarYSincronizar(chart, () => volcar(series.current, datosRef.current, config))
+    sincronizador.volcar(chart, () => volcar(series.current, datosRef.current, config))
     const liberar = sincronizador.registrar(chart)
 
     const alMover = (parametros: MouseEventParams) => {
@@ -187,7 +187,7 @@ function PanelOscilador({
   useEffect(() => {
     const chart = grafico.current
     if (chart) {
-      sincronizador.volcarYSincronizar(chart, () => volcar(series.current, datos, config))
+      sincronizador.volcar(chart, () => volcar(series.current, datos, config))
     } else {
       volcar(series.current, datos, config)
     }

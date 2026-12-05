@@ -6,6 +6,7 @@ import type {
   IPriceLine,
   ISeriesApi,
   LineData,
+  Logical,
   MouseEventParams,
   SeriesType,
   Time,
@@ -574,18 +575,29 @@ const PanelPrecio = forwardRef<PanelPrecioHandle, Props>(function PanelPrecio(
   // Volcar las velas cuando cambian. El rango temporal solo se reencuadra cuando
   // llegan las velas de otro ticker o temporalidad, no al togglear moneda ni
   // refrescar. Se mira la vista de las velas (no la de las props) porque al
-  // cambiar de vista siguen las anteriores hasta que llegan las nuevas.
+  // cambiar de vista siguen las anteriores hasta que llegan las nuevas. Todo pasa
+  // por el sincronizador: así los osciladores no le devuelven el rango anterior.
   const vistaEncuadrada = useRef('')
   useEffect(() => {
-    if (serie.current) volcarDatos(serie.current, tipo, velas)
-    serieVolumen.current?.setData(datosVolumen(velas))
+    const chart = grafico.current
+    const volcar = () => {
+      if (serie.current) volcarDatos(serie.current, tipo, velas)
+      serieVolumen.current?.setData(datosVolumen(velas))
+    }
+    if (chart && sincronizador) sincronizador.volcar(chart, volcar)
+    else volcar()
+
     if (velas.length > 0 && vista !== vistaEncuadrada.current) {
-      const rango = rangoInicial(velas, temporalidad)
-      if (rango) grafico.current?.timeScale().setVisibleLogicalRange(rango)
-      else grafico.current?.timeScale().fitContent()
+      // Con una sola vela no hay encuadre: se ve entera, como un fitContent
+      const rango = rangoInicial(velas, temporalidad) ?? {
+        from: 0 as Logical,
+        to: (velas.length - 1) as Logical,
+      }
+      if (sincronizador) sincronizador.encuadrar(rango)
+      else chart?.timeScale().setVisibleLogicalRange(rango)
       vistaEncuadrada.current = vista
     }
-  }, [velas, vista, temporalidad, tipo])
+  }, [velas, vista, temporalidad, tipo, sincronizador])
 
   // El índice bajo el crosshair sale del ts compartido; sin crosshair, la última vela
   const indiceActivo = tsActivo != null ? indicePorTs.get(tsActivo) ?? null : null

@@ -58,7 +58,7 @@ function CurvaCapital({ estrategia, buyAndHold, moneda, sincronizador }: Props) 
   useEffect(() => {
     const chart = chartRef.current
     if (!serieEstrategia.current || !serieBH.current || !chart) return
-    sincronizador.volcarYSincronizar(chart, () => {
+    sincronizador.volcar(chart, () => {
       serieEstrategia.current?.setData(aLinea(estrategia))
       serieBH.current?.setData(aLinea(buyAndHold))
     })
