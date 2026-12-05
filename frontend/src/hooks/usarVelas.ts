@@ -9,6 +9,9 @@ interface EstadoVelas {
   /** "ticker-temporalidad" de las velas cargadas: al cambiar de vista quedan
    * las anteriores hasta que llegan las nuevas, y esto dice de cuál son. */
   vista: string
+  /** "ticker-temporalidad-moneda" de las velas cargadas: las series que van
+   * encima (EMA, bandas, Bollinger) se dibujan solo si son de estas mismas. */
+  clave: string
   cargando: boolean
   error: string | null
 }
@@ -22,6 +25,7 @@ export function usarVelas(
     velas: [],
     adr: null,
     vista: '',
+    clave: '',
     cargando: true,
     error: null,
   })
@@ -39,6 +43,7 @@ export function usarVelas(
             velas: respuesta.velas,
             adr: respuesta.adr,
             vista: `${ticker}-${temporalidad}`,
+            clave: `${ticker}-${temporalidad}-${moneda}`,
             cargando: false,
             error: null,
           })
