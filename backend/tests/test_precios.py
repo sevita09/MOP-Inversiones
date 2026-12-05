@@ -1,6 +1,9 @@
+from datetime import datetime, timezone
+
+from app.repositorios.registro_sync import registrar_sync
 from app.repositorios.tasas_dolar import CCL, guardar_tasas
 from app.repositorios.velas import guardar_velas
-from app.servicios.precios import calcular_precios, precio_de_ticker
+from app.servicios.precios import calcular_precios, precio_de_ticker, series_sin_datos
 
 UN_DIA = 86400
 
@@ -90,7 +93,7 @@ def test_calcular_precios_arma_el_diccionario(conexion):
 def test_endpoint_precios_devuelve_variaciones(cliente, conexion):
     guardar_velas(conexion, [vela("GGAL", UN_DIA, 100.0), vela("GGAL", 2 * UN_DIA, 110.0)])
     datos = cliente.get("/api/precios").json()
-    assert datos["GGAL"] == {"cierre": 110.0, "variacion_pct": 10.0}
+    assert datos["GGAL"] == {"cierre": 110.0, "variacion_pct": 10.0, "sin_datos_desde": None}
 
 
 def test_endpoint_precios_rechaza_moneda_invalida(cliente):
@@ -102,3 +105,43 @@ def test_endpoint_precios_default_es_ars(cliente, conexion):
     guardar_tasas(conexion, [{"fecha": "1970-01-02", "tipo": CCL, "valor": 1000.0}])
     datos = cliente.get("/api/precios").json()
     assert datos["GGAL"]["cierre"] == 110.0  # ARS, no convertido a USD
+
+
+# --- series que dejaron de actualizarse (D3) ---
+
+
+def el_dia(fecha):
+    """La medianoche de Buenos Aires de ese día, como las diarias de BYMA."""
+    return int(datetime.fromisoformat(fecha).replace(tzinfo=timezone.utc).timestamp()) + 3 * 3600
+
+
+def ultimas_velas(conexion, ultimas):
+    for ticker, dia in ultimas.items():
+        guardar_velas(conexion, [vela(ticker, el_dia(dia), 100.0)])
+        registrar_sync(conexion, ticker, "D", "2026-12-05T15:00:00+00:00")
+
+
+def test_una_serie_que_quedo_atras_de_su_mercado_se_marca(conexion):
+    ultimas_velas(conexion, {
+        "GGAL": "2026-12-04", "YPFD": "2026-12-04", "PAMP": "2026-12-04", "MERVAL": "2026-10-16",
+        "AAPL": "2026-12-04", "MSFT": "2026-12-04", "ROKU": "2026-11-09",
+    })
+    assert series_sin_datos(conexion) == {"MERVAL": "2026-10-16", "ROKU": "2026-11-09"}
+    precios = calcular_precios(conexion, ["GGAL", "MERVAL"], "ARS")
+    assert precios["MERVAL"]["sin_datos_desde"] == "2026-10-16"
+    assert precios["GGAL"]["sin_datos_desde"] is None
+
+
+def test_un_fin_de_semana_largo_o_un_mercado_atrasado_no_marcan_a_nadie(conexion):
+    """Se compara cada papel con su mercado: el exterior puede ir días atrás de BYMA."""
+    ultimas_velas(conexion, {
+        "GGAL": "2026-12-04", "YPFD": "2026-12-04", "AAPL": "2026-11-24", "MSFT": "2026-11-24",
+    })
+    assert series_sin_datos(conexion) == {}
+
+
+def test_la_watchlist_trae_la_marca(cliente, conexion):
+    ultimas_velas(conexion, {"GGAL": "2026-12-04", "YPFD": "2026-12-04", "PAMP": "2026-11-09"})
+    precios = cliente.get("/api/precios").json()
+    assert precios["PAMP"]["sin_datos_desde"] == "2026-11-09"
+    assert precios["GGAL"]["sin_datos_desde"] is None

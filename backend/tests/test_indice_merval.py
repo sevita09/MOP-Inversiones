@@ -1,4 +1,4 @@
-"""El índice MERVAL (^MERV): un papel más del universo, pero en pesos.
+"""El índice MERVAL: un papel más del universo, pero en pesos.
 
 Es el benchmark de mercado de la cartera (v7.1), así que tiene que bajarse con
 el símbolo correcto, convertirse a USD con el CCL y compartir el calendario de
@@ -10,10 +10,11 @@ from app.servicios.dolar import se_convierte_a_usd
 from app.servicios.reparador import companeros_de_mercado
 
 
-def test_el_simbolo_de_yahoo_es_merv():
-    """No es MERVAL.BA: los índices tienen su propio símbolo con ^."""
-    assert INDICES_LOCALES["MERVAL"] == "^MERV"
-    assert simbolo_yahoo("MERVAL") == "^MERV"
+def test_el_simbolo_de_yahoo_es_el_msci_merval():
+    """No es MERVAL.BA: los índices tienen su propio símbolo con ^. Desde el
+    19/10/2026 es el MSCI Merval en pesos (el ^MERV se dio de baja)."""
+    assert INDICES_LOCALES["MERVAL"] == "^768692-ARS-STRD"
+    assert simbolo_yahoo("MERVAL") == "^768692-ARS-STRD"
 
 
 def test_entra_al_universo_que_se_sincroniza():

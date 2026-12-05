@@ -35,6 +35,10 @@ YAHOO_OVERRIDE = {
 # respuesta: de a uno, un Actualizar hacía más de mil seguidos
 DESCARGAS_EN_PARALELO = 10
 
+# Series cuyas horarias Yahoo completa fuera de rueda repitiendo el último valor
+# (O = H = L = C): el MSCI Merval, de 0 a 24 h en la grilla de Nueva York
+SERIES_CON_RELLENO = {"MERVAL"}
+
 # Si Yahoo corta por exceso de pedidos, se espera y se reintenta. Todos los
 # hilos chocan con el límite a la vez, así que esperan juntos y el ritmo baja
 ESPERAS_POR_LIMITE = (2, 5, 15)  # segundos
@@ -46,7 +50,7 @@ def simbolo_yahoo(ticker: str) -> str:
     """Convierte el ticker propio al símbolo de Yahoo Finance.
 
     Los BYMA llevan sufijo .BA; GGALD es el ADR de GGAL en NYSE (sin sufijo);
-    los índices locales tienen su propio símbolo (MERVAL es ^MERV, no MERVAL.BA);
+    los índices locales tienen su propio símbolo (el MERVAL es el MSCI Merval);
     algunos CEDEARs usan otro símbolo allá (ver YAHOO_OVERRIDE).
     """
     if ticker == TICKER_CCL_BASE:
@@ -88,7 +92,23 @@ def descargar_velas(
         if hasta is not None:
             parametros["end"] = datetime.fromtimestamp(hasta, tz=timezone.utc)
     historia = _pedir_a_yahoo(simbolo or simbolo_yahoo(ticker), parametros)
-    return convertir_historia(historia, ticker, temporalidad)
+    velas = convertir_historia(historia, ticker, temporalidad)
+    if ticker in SERIES_CON_RELLENO and temporalidad == "H":
+        velas = sin_relleno(velas)
+    return velas
+
+
+def sin_relleno(velas: list[dict]) -> list[dict]:
+    """Saca las velas planas (O = H = L = C): son relleno, no precios.
+
+    Un índice que se calcula en el momento no pasa una hora entera sin moverse;
+    las que no se mueven son las que Yahoo agrega fuera de rueda y en feriados.
+    """
+    return [
+        v
+        for v in velas
+        if not v["apertura"] == v["maximo"] == v["minimo"] == v["cierre"]
+    ]
 
 
 def _pedir_a_yahoo(simbolo: str, parametros: dict):

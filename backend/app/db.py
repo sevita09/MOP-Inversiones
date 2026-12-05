@@ -62,6 +62,12 @@ CREATE TABLE IF NOT EXISTS favoritos (
     ticker TEXT PRIMARY KEY
 );
 
+-- Papeles sin logo: se vuelven a buscar cuando el sync los actualiza, una vez por día
+CREATE TABLE IF NOT EXISTS logos_pendientes (
+    ticker         TEXT PRIMARY KEY,
+    ultimo_intento TEXT NOT NULL   -- AAAA-MM-DD
+);
+
 CREATE TABLE IF NOT EXISTS tickers_extra (
     ticker     TEXT PRIMARY KEY,   -- como se muestra en la app
     simbolo_yf TEXT NOT NULL,      -- símbolo resuelto en Yahoo Finance

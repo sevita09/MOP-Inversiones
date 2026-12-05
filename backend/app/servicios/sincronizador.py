@@ -17,6 +17,8 @@ from app.repositorios.velas import (
 )
 from app.db import obtener_conexion
 from app.servicios.descarga import descargar_velas, en_paralelo
+from app.servicios.logos import reintentar_actualizados
+from app.servicios.merval import TICKER as TICKER_MERVAL
 from app.servicios.periodos import fin_de_periodo, inicio_periodo
 from app.servicios.programador import INTERVALO_RUEDA, en_rueda
 from app.servicios.splits import registrar_split, rehacer_pendientes, splits_de
@@ -92,6 +94,8 @@ def hay_que_bajar(
     forzar: bool = False,
 ) -> bool:
     """Si este papel en esta temporalidad está vencido (o forzado) y hay que pedírselo a Yahoo."""
+    if ticker == TICKER_MERVAL and temporalidad != "H":
+        return False  # sus D, S y M se arman con las horarias (servicios/merval)
     if forzar and temporalidad in TEMPORALIDADES_FORZABLES:
         return True
     if temporalidad in ("S", "M") and falta_el_periodo_nuevo(conexion, ticker, temporalidad):
@@ -336,6 +340,7 @@ def sincronizar_todo(
                     fallas[temporalidad] = error
             yield partial(bajar_papel, ticker, simbolo, pedidos, fallas)
 
+    actualizados: set[str] = set()
     for (ticker, _, etapa), descargas in zip(pares, en_paralelo(tareas())):
         if avance:
             avance.empezar(etapa)
@@ -357,6 +362,7 @@ def sincronizar_todo(
             if guardadas:
                 resumen["velas_guardadas"] += guardadas
                 resumen["pares_sincronizados"] += 1
+                actualizados.add(ticker)
         # Las diarias traen la marca del split: la historia se rehace al final
         diarias = descargas.get("D")
         if isinstance(diarias, list):
@@ -366,6 +372,12 @@ def sincronizar_todo(
         resumen["velas_refrescadas"] += refrescar_velas_en_curso(conexion, ticker)
         if avance:
             avance.terminar()
+
+    # Los papeles sin logo que se acaban de actualizar: se buscan en otro hilo
+    try:
+        resumen["logos_buscados"] = len(reintentar_actualizados(conexion, actualizados))
+    except Exception as error:  # el logo nunca frena el sync
+        resumen["errores"].append(f"logos: {error}")
 
     rehechos, errores = rehacer_pendientes(
         conexion, {ticker: simbolo for ticker, simbolo, _ in pares}, ahora
@@ -410,6 +422,7 @@ def pasos_posteriores(conexion: sqlite3.Connection) -> list[Paso]:
         sincronizar_mep,
     )
     from app.servicios.inflacion import generar_retornos, sincronizar_inflacion
+    from app.servicios.merval import actualizar as actualizar_merval
     from app.servicios.reparador import reparar_todo, tickers_a_reparar
     from app.servicios.retornos import recalcular_todo
     from app.servicios.splits import revisar_splits_que_pasaron, splits_revisados
@@ -431,6 +444,9 @@ def pasos_posteriores(conexion: sqlite3.Connection) -> list[Paso]:
         pasos.append(Paso("Splits que ya pasaron", "splits_pasados", revisar, len(pares)))
 
     return pasos + [
+        # Antes de reparar: sus huecos se estiman con los papeles del índice, no
+        # interpolando entre vecinas
+        Paso("MERVAL", "merval", actualizar_merval),
         Paso("Reparación de huecos", "reparacion", reparar, len(tickers_a_reparar())),
         Paso("Dólar CCL", "ccl", sincronizar_ccl),
         Paso("Velas del CCL", None, generar_velas_ccl),
